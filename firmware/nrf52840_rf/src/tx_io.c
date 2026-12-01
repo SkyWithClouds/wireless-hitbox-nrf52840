@@ -1,127 +1,124 @@
 #include "tx_io.h"
-#include "board.h"
 #include "battery.h"
-#include "nrf52840.h"
-#include "nrf52840_bitfields.h"
 
-static NRF_GPIO_Type *port(unsigned pin) { return pin < 32 ? NRF_P0 : NRF_P1; }
-static bool configured;
-static bool expired(uint32_t start)
+enum { ISOLATE=GPIO_PIN_CNF_INPUT_Disconnect << GPIO_PIN_CNF_INPUT_Pos,
+       PULL_UP=GPIO_PIN_CNF_PULL_Pullup << GPIO_PIN_CNF_PULL_Pos };
+void gpio_isolate(int pin)
 {
-    return ((NRF_RTC2->COUNTER - start) & 0xffffff) >= 24; // 732 us
+    if(pin!=PIN_NONE)gpio_port(pin)->PIN_CNF[pin%32]=ISOLATE;
 }
-
-void board_init(void)
+void gpio_output(int pin,bool high)
 {
-    NRF_P0->PIN_CNF[13] = GPIO_PIN_CNF_INPUT_Disconnect << GPIO_PIN_CNF_INPUT_Pos;
-    if (NRF_UICR->NFCPINS & UICR_NFCPINS_PROTECT_Msk) {
-        NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Wen;
-        while (!NRF_NVMC->READY) {}
+    if(pin==PIN_NONE)return;
+    NRF_GPIO_Type *port=gpio_port(pin);
+    if(high)port->OUTSET=1u<<(pin%32);else port->OUTCLR=1u<<(pin%32);
+    port->PIN_CNF[pin%32]=GPIO_PIN_CNF_DIR_Output|ISOLATE;
+}
+static void input(int pin,unsigned pull,unsigned sense)
+{
+    if(pin!=PIN_NONE)gpio_port(pin)->PIN_CNF[pin%32]=pull|(sense<<GPIO_PIN_CNF_SENSE_Pos);
+}
+static bool low(int pin)
+{
+    return pin!=PIN_NONE && !(gpio_port(pin)->IN & (1u<<(pin%32)));
+}
+bool board_init(void)
+{
+    uint64_t used;
+    if(!board_valid(&tx_board,&used))return false;
+    for(unsigned i=0;i<2;i++){
+        uint32_t reset=NRF_UICR->PSELRESET[i];
+        if(reset<GPIO_COUNT && (used&(UINT64_C(1)<<reset)))return false;
+    }
+    if((used&((1u<<9)|(1u<<10))) && (NRF_UICR->NFCPINS&UICR_NFCPINS_PROTECT_Msk)){
+        NRF_NVMC->CONFIG=NVMC_CONFIG_WEN_Wen;
+        while(!NRF_NVMC->READY){}
         NRF_UICR->NFCPINS &= ~UICR_NFCPINS_PROTECT_Msk;
-        while (!NRF_NVMC->READY) {}
-        NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren;
+        while(!NRF_NVMC->READY){}
+        NRF_NVMC->CONFIG=NVMC_CONFIG_WEN_Ren;
         NVIC_SystemReset();
     }
-    for (unsigned i=0; i<18; ++i)
-        port(key_pin[i])->PIN_CNF[key_pin[i] % 32] = 0;
-    NRF_P0->PIN_CNF[INT_AIN_PIN] = 0;
-    NRF_P0->PIN_CNF[SDA_PIN] = GPIO_PIN_CNF_DRIVE_S0D1 << GPIO_PIN_CNF_DRIVE_Pos;
-    NRF_P0->PIN_CNF[SCL_PIN] = GPIO_PIN_CNF_DRIVE_S0D1 << GPIO_PIN_CNF_DRIVE_Pos;
-    NRF_TWIM0->PSEL.SDA = SDA_PIN;
-    NRF_TWIM0->PSEL.SCL = SCL_PIN;
-    NRF_TWIM0->FREQUENCY = TWIM_FREQUENCY_FREQUENCY_K400;
-    NRF_TWIM0->ADDRESS = TCA_ADDR;
+    // Free XL1/XL2 on profiles that assign either pin to GPIO.
+    unsigned source=tx_board.lf_xtal && !(used&3)?CLOCK_LFCLKSRC_SRC_Xtal:CLOCK_LFCLKSRC_SRC_RC;
+    if((NRF_CLOCK->LFCLKSTAT&CLOCK_LFCLKSTAT_STATE_Msk) &&
+       ((NRF_CLOCK->LFCLKSTAT&CLOCK_LFCLKSTAT_SRC_Msk)>>CLOCK_LFCLKSTAT_SRC_Pos)!=source){
+        NRF_CLOCK->TASKS_LFCLKSTOP=1;
+        while(NRF_CLOCK->LFCLKSTAT&CLOCK_LFCLKSTAT_STATE_Msk){}
+    }
+    if(!(NRF_CLOCK->LFCLKSTAT&CLOCK_LFCLKSTAT_STATE_Msk)){
+        NRF_CLOCK->LFCLKSRC=source;
+        NRF_CLOCK->TASKS_LFCLKSTART=1;
+        while(!(NRF_CLOCK->LFCLKSTAT&CLOCK_LFCLKSTAT_STATE_Msk)){}
+    }
+    gpio_isolate(tx_board.sda_pin);gpio_isolate(tx_board.scl_pin);gpio_isolate(tx_board.rgb_pin);
+    gpio_isolate(tx_board.mode_ain_pin);gpio_isolate(tx_board.battery_pin);
+    board_arm_wakeup(0,0);
+    return true;
 }
-
 uint32_t board_keys(void)
 {
-    uint32_t levels[2] = {NRF_P0->IN, NRF_P1->IN}, keys = 0;
-    for (unsigned i=0; i<18; ++i)
-        if (!(levels[key_pin[i] / 32] & (1u << (key_pin[i] % 32)))) keys |= 1u << i;
+    uint32_t levels[]={NRF_P0->IN,NRF_P1->IN}, keys=0;
+    for(unsigned i=0;i<KEY_COUNT;i++){
+        int pin=tx_board.keys[i];
+        if(pin!=PIN_NONE && !(levels[pin/32]&(1u<<(pin%32))))keys|=1u<<i;
+    }
     return keys;
 }
-
-bool interrupt_low(void) { return !(NRF_P0->IN & (1u << INT_AIN_PIN)); }
-
-void board_arm_wakeup(uint32_t raw, bool expander_irq)
+unsigned board_switches(void){return low(tx_board.lock_pin)|(low(tx_board.special_pin)<<1);}
+void board_arm_wakeup(uint32_t raw,unsigned switches)
 {
-    for (unsigned i=0; i<18; ++i) {
-        unsigned sense = (raw & (1u<<i)) ? GPIO_PIN_CNF_SENSE_High : GPIO_PIN_CNF_SENSE_Low;
-        port(key_pin[i])->PIN_CNF[key_pin[i] % 32] = sense << GPIO_PIN_CNF_SENSE_Pos;
-    }
-    NRF_P0->PIN_CNF[INT_AIN_PIN] = expander_irq ?
-        GPIO_PIN_CNF_SENSE_Low << GPIO_PIN_CNF_SENSE_Pos : 0;
+    unsigned pull=(tx_board.pull==INTERNAL_PULLUP)?PULL_UP:0;
+    for(unsigned i=0;i<KEY_COUNT;i++)
+        input(tx_board.keys[i],pull,(raw&(1u<<i))?GPIO_PIN_CNF_SENSE_High:GPIO_PIN_CNF_SENSE_Low);
+    input(tx_board.lock_pin,PULL_UP,(switches&1)?GPIO_PIN_CNF_SENSE_High:GPIO_PIN_CNF_SENSE_Low);
+    input(tx_board.special_pin,PULL_UP,(switches&2)?GPIO_PIN_CNF_SENSE_High:GPIO_PIN_CNF_SENSE_Low);
 }
 
-static bool transfer(uint8_t reg, uint8_t *value, bool read)
+static bool wait_event(volatile uint32_t *event)
 {
-    uint8_t tx[2] = {reg, *value};
-    NRF_TWIM0->ENABLE = TWIM_ENABLE_ENABLE_Enabled;
-    NRF_TWIM0->TXD.PTR = (uintptr_t)tx;
-    NRF_TWIM0->TXD.MAXCNT = read ? 1 : 2;
-    NRF_TWIM0->RXD.PTR = (uintptr_t)value;
-    NRF_TWIM0->RXD.MAXCNT = 1;
-    NRF_TWIM0->ERRORSRC = NRF_TWIM0->ERRORSRC;
-    NRF_TWIM0->EVENTS_ERROR = NRF_TWIM0->EVENTS_STOPPED = 0;
-    NRF_TWIM0->SHORTS = read ? TWIM_SHORTS_LASTTX_STARTRX_Msk | TWIM_SHORTS_LASTRX_STOP_Msk :
-                                TWIM_SHORTS_LASTTX_STOP_Msk;
-    __DMB();
-    NRF_TWIM0->TASKS_STARTTX = 1;
-    uint32_t start = NRF_RTC2->COUNTER;
-    while (!NRF_TWIM0->EVENTS_STOPPED && !NRF_TWIM0->EVENTS_ERROR && !expired(start)) {}
-    bool ok = !NRF_TWIM0->EVENTS_ERROR && NRF_TWIM0->EVENTS_STOPPED &&
-        NRF_TWIM0->TXD.AMOUNT == (read ? 1u : 2u) && (!read || NRF_TWIM0->RXD.AMOUNT == 1);
-    if (!ok) {
-        NRF_TWIM0->TASKS_STOP = 1;
-        start = NRF_RTC2->COUNTER;
-        while (!NRF_TWIM0->EVENTS_STOPPED && !expired(start)) {}
-    }
-    NRF_TWIM0->ENABLE = 0;
-    __DMB();
-    return ok;
+    uint32_t start=NRF_RTC2->COUNTER;
+    while(!*event && ((NRF_RTC2->COUNTER-start)&0xffffff)<32){}
+    return *event!=0;
 }
-static bool write_reg(uint8_t reg, uint8_t value) { return transfer(reg,&value,false); }
-
-static bool read_adc(uint8_t *percent)
+static int adc_mv(unsigned channel)
 {
     static int16_t result __attribute__((aligned(4)));
-    NRF_SAADC->ENABLE = 1;
-    NRF_SAADC->RESOLUTION = SAADC_RESOLUTION_VAL_12bit;
-    NRF_SAADC->CH[0].PSELP = SAADC_CH_PSELP_PSELP_AnalogInput7;
-    NRF_SAADC->CH[0].CONFIG = (SAADC_CH_CONFIG_TACQ_40us << SAADC_CH_CONFIG_TACQ_Pos) |
-        (SAADC_CH_CONFIG_GAIN_Gain1_6 << SAADC_CH_CONFIG_GAIN_Pos);
-    NRF_SAADC->RESULT.PTR = (uintptr_t)&result;
-    NRF_SAADC->RESULT.MAXCNT = 1;
-    NRF_SAADC->EVENTS_STARTED = NRF_SAADC->EVENTS_END = NRF_SAADC->EVENTS_STOPPED = 0;
-    NRF_SAADC->TASKS_START = 1;
-    uint32_t start = NRF_RTC2->COUNTER;
-    while (!NRF_SAADC->EVENTS_STARTED && !expired(start)) {}
-    NRF_SAADC->TASKS_SAMPLE = 1;
-    while (!NRF_SAADC->EVENTS_END && !expired(start)) {}
-    bool ok = NRF_SAADC->EVENTS_END && NRF_SAADC->RESULT.AMOUNT == 1;
-    NRF_SAADC->TASKS_STOP = 1;
-    start = NRF_RTC2->COUNTER;
-    while (!NRF_SAADC->EVENTS_STOPPED && !expired(start)) {}
-    NRF_SAADC->ENABLE = 0;
-    if (ok) *percent = battery_percent(result);
-    return ok;
-}
-
-bool board_expansion(expansion_t *state, bool sample_battery)
-{
-    bool ok = configured;
-    if (!ok) ok = write_reg(1,0) && write_reg(2,0) && write_reg(3,0xbf);
-    if (ok && sample_battery) {
-        NRF_P0->PIN_CNF[INT_AIN_PIN] = GPIO_PIN_CNF_INPUT_Disconnect << GPIO_PIN_CNF_INPUT_Pos;
-        ok = write_reg(1,0x40);
-        if (ok) read_adc(&state->battery);
-        ok = write_reg(1,0) && ok;
-        NRF_P0->PIN_CNF[INT_AIN_PIN] = 0;
+    NRF_SAADC->ENABLE=1;
+    NRF_SAADC->RESOLUTION=SAADC_RESOLUTION_VAL_12bit;
+    NRF_SAADC->CH[0].PSELP=channel;
+    NRF_SAADC->CH[0].PSELN=0;
+    NRF_SAADC->CH[0].CONFIG=(SAADC_CH_CONFIG_TACQ_40us<<SAADC_CH_CONFIG_TACQ_Pos) |
+        (SAADC_CH_CONFIG_GAIN_Gain1_6<<SAADC_CH_CONFIG_GAIN_Pos);
+    NRF_SAADC->RESULT.PTR=(uintptr_t)&result;
+    NRF_SAADC->RESULT.MAXCNT=1;
+    NRF_SAADC->EVENTS_STARTED=NRF_SAADC->EVENTS_END=NRF_SAADC->EVENTS_STOPPED=0;
+    NRF_SAADC->TASKS_START=1;
+    bool ok=wait_event(&NRF_SAADC->EVENTS_STARTED);
+    if(ok){
+        NRF_SAADC->TASKS_SAMPLE=1;
+        ok=wait_event(&NRF_SAADC->EVENTS_END) && NRF_SAADC->RESULT.AMOUNT==1;
     }
-    uint8_t inputs = 0;
-    ok = ok && transfer(0,&inputs,true);
-    state->functions = ok ? (~inputs & 31u) : 0;
-    state->locked = !ok || (inputs & 32u);
-    configured = ok;
-    return ok;
+    NRF_SAADC->TASKS_STOP=1;
+    ok=wait_event(&NRF_SAADC->EVENTS_STOPPED) && ok;
+    NRF_SAADC->ENABLE=0;
+    __DMB();
+    if(!ok)return -1;
+    return result<0?0:((int32_t)result*3600+2048)/4096;
+}
+enum tx_mode board_sample_mode(void)
+{
+    if(tx_board.selector==ANALOG_SELECTOR)
+        return classify_mv(&tx_board,adc_mv(1+ain_index(tx_board.mode_ain_pin)));
+    unsigned switches=board_switches();
+    if(switches&1)return LOCKED;
+    return switches&2?SPECIAL:NORMAL;
+}
+bool board_battery(uint8_t *percent)
+{
+    bool internal=tx_board.battery==INTERNAL_VDDH;
+    unsigned channel=internal?SAADC_CH_PSELP_PSELP_VDDHDIV5:1u+ain_index(tx_board.battery_pin);
+    int mv=adc_mv(channel);
+    if(mv<0)return false;
+    *percent=battery_percent_mv(internal?(unsigned)mv*5:(unsigned)mv*tx_board.divider_num/tx_board.divider_den);
+    return true;
 }

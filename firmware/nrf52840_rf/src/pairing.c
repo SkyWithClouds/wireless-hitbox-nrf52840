@@ -110,12 +110,19 @@ void pair_window(bool transmitter)
     unsigned op=HELLO;
     uint32_t start=micros3();
     while(micros3()-start<20000000u){
+#ifdef ROLE_TX_INTEGRATED
+        extern bool tx_pair_allowed(void);
+        if(!tx_pair_allowed())break;
+#endif
         pair_frame_t m={op,session.token,session.id};
         if(transmitter)exchange(true,&m,500);
         if(!exchange(false,&m,transmitter?6000:14000))continue;
         unsigned reply=transmitter?tx_step(&session,m):rx_step(&session,m,proposal);
         if(!reply)continue;
         if((!transmitter && reply==STORED) || (transmitter && reply==FINISH)){
+#ifdef ROLE_TX_INTEGRATED
+            if(!tx_pair_allowed())break;
+#endif
             if(!session.committed && !persist(session.id))break;
             session.committed=true;
         }

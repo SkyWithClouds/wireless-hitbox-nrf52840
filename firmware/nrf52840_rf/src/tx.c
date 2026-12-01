@@ -86,22 +86,22 @@ static void port_irq(void)
     __DSB();
 }
 
-static void idle_until_input(uint32_t raw, bool expander_ok, unsigned ticks)
+static void idle_until_input(uint32_t raw, unsigned switches, unsigned ticks)
 {
     NRF_GPIOTE->INTENCLR = GPIOTE_INTENCLR_PORT_Msk;
     NRF_GPIOTE->EVENTS_PORT = 0;
-    board_arm_wakeup(raw, expander_ok);
+    board_arm_wakeup(raw,switches);
     NRF_GPIOTE->INTENSET = GPIOTE_INTENSET_PORT_Msk;
     NRF_RTC2->CC[0] = (NRF_RTC2->COUNTER + ticks) & RTC_MASK;
     // Recheck the observed level after arming to close the PORT DETECT race.
-    if (board_keys()!=raw || (expander_ok && interrupt_low())) return;
+    if (board_keys()!=raw || board_switches()!=switches) return;
     __disable_irq();
     if (!wake) { __DSB(); __WFI(); }
     wake = false;
     __enable_irq();
 }
 
-static void deep_wait(void)
+static void deep_wait(unsigned switches)
 {
     // Stop the periodic source before arming level wake. Pausing the RTC also
     // keeps the logical clock unambiguous across arbitrarily long sleeps.
@@ -113,32 +113,43 @@ static void deep_wait(void)
     NRF_GPIOTE->INTENCLR=GPIOTE_INTENCLR_PORT_Msk;
     NRF_GPIOTE->EVENTS_PORT=0;
     NVIC_ClearPendingIRQ(GPIOTE_IRQn);
-    board_arm_wakeup(0,true);
+    board_arm_wakeup(0,switches);
     NRF_GPIOTE->INTENSET=GPIOTE_INTENSET_PORT_Msk;
     __DSB();
-    if(!board_keys() && !interrupt_low() && !NRF_GPIOTE->EVENTS_PORT)__WFI();
+    if(!board_keys() && board_switches()==switches && !NRF_GPIOTE->EVENTS_PORT)__WFI();
     NRF_RTC2->TASKS_START=1;
     NRF_RTC2->CC[0]=(NRF_RTC2->COUNTER+4)&RTC_MASK;
     NRF_RTC2->INTENSET=RTC_INTENSET_COMPARE0_Msk;
     __enable_irq();
 }
 
+// Pairing uses the radio in polling mode. Drain the neutral snapshot first.
+// A physical selector that leaves SPECIAL invalidates the open pairing window.
+bool tx_pair_allowed(void){return board_sample_mode()==SPECIAL;}
+
+static void cancel_game_burst(void)
+{
+    NVIC_DisableIRQ(RADIO_IRQn);
+    NRF_PPI->CHENCLR=1;
+    NRF_TIMER2->TASKS_STOP=1;
+    if(NRF_RADIO->STATE!=RADIO_STATE_STATE_Disabled){
+        NRF_RADIO->TASKS_DISABLE=1;
+        while(NRF_RADIO->STATE!=RADIO_STATE_STATE_Disabled){}
+    }
+    NRF_RADIO->EVENTS_DISABLED=0;
+    NVIC_ClearPendingIRQ(RADIO_IRQn);
+    busy=false;count=head=0;
+    NVIC_EnableIRQ(RADIO_IRQn);
+}
+
 static void run(void)
 {
-    board_init();
-    if (!(NRF_CLOCK->LFCLKSTAT & CLOCK_LFCLKSTAT_STATE_Msk)) {
-        NRF_CLOCK->LFCLKSRC = CLOCK_LFCLKSRC_SRC_Xtal;
-        NRF_CLOCK->TASKS_LFCLKSTART = 1;
-        while (!(NRF_CLOCK->LFCLKSTAT & CLOCK_LFCLKSTAT_STATE_Msk)) {}
-    }
+    if(!board_init()){for(;;)__WFE();}
     NRF_RTC2->PRESCALER = 0;
     NRF_RTC2->TASKS_CLEAR = 1;
     NRF_RTC2->TASKS_START = 1;
     NRF_RTC2->INTENSET = RTC_INTENSET_COMPARE0_Msk;
     network_load();
-    expansion_t boot={0};
-    bool pairing_keys=board_expansion(&boot,false) && !boot.locked && (boot.functions&17)==17;
-    if(pairing_keys)pair_window(true);
     configure_radio();
     NRF_RADIO->BASE0=game_network.base;
     NRF_RADIO->PREFIX0=game_network.prefix;
@@ -156,41 +167,71 @@ static void run(void)
     NVIC_EnableIRQ(RTC2_IRQn);
     __enable_irq();
 
-    hb_keys_t keys = {0};
-    expansion_t exp = {.locked=true};
-    uint32_t activity=0, sent=0, refreshed=0, measured=0, last_raw=0;
-    bool first=true, exp_ok=false, resumed=false;
-    snapshot_t prev = {0};
-    for (;;) {
+    hb_keys_t keys={0};
+    selector_t selector={.stable=LOCKED,.candidate=UNCERTAIN};
+    layer_state_t layer={.mode=LOCKED};
+    uint32_t activity=0,sent=0,mode_time=0,measured=0,last_raw=0;
+    uint8_t battery=0;
+    bool first=true,resumed=false,oled=true,rgb=true,pair_requested=false;
+    snapshot_t prev={0};
+    for(;;){
         uint32_t now=now_us();
-        bool adc = first || now-measured >= 5000000;
-        if (first || resumed || adc || (exp_ok && interrupt_low()) || now-refreshed >= HEARTBEAT_US) {
-            exp_ok = board_expansion(&exp,adc);
-            refreshed = now;
-            if (adc) measured = now;
+        unsigned switches=board_switches();
+        if(tx_board.selector!=ANALOG_SELECTOR){
+            selector.stable=board_sample_mode();
+        }else if(first || resumed || now-mode_time>=MODE_PERIOD_US){
+            if(resumed){
+                // The analog switch could have moved while RTC sampling was off.
+                // Confirm it before emitting a waking key in the old layer.
+                enum tx_mode saved=selector.stable;
+                selector.samples=0;
+                for(unsigned i=0;i<3;i++){
+                    if(i){uint32_t t=NRF_RTC2->COUNTER;while(((NRF_RTC2->COUNTER-t)&RTC_MASK)<4){}}
+                    confirm_mode(&selector,board_sample_mode(),now);
+                }
+                if(selector.samples!=3)selector.stable=LOCKED;
+                if(saved!=selector.stable)activity=now;
+            }else confirm_mode(&selector,board_sample_mode(),now);
+            mode_time=now;
         }
-        if(pairing_keys && !(exp.functions&17))pairing_keys=false;
-        uint32_t direct = board_keys();
-        uint32_t raw = direct | ((uint32_t)(pairing_keys ? exp.functions&~17u : exp.functions) << HB_F1);
-        uint32_t stable = hb_sample(&keys,raw,now);
-        snapshot_t item = {.buttons=hb_clean(stable,exp.locked),
-            .flags=HITBOX_FLAG_SOCD_MODE | (exp.locked ? HITBOX_FLAG_TOURNAMENT_LOCK : 0)};
-        if (raw!=last_raw) activity=now;
-        last_raw = raw;
-        if (first || resumed || item.buttons!=prev.buttons || item.flags!=prev.flags) {
-            activity=now;
-            if (exp.locked && !(prev.flags & HITBOX_FLAG_TOURNAMENT_LOCK)) {
-                // Drop pre-lock snapshots waiting for an RF slot.
-                count=0;
-            }
-            enqueue(item);
-            prev=item;
+        if(first || now-measured>=5000000u){board_battery(&battery);measured=now;}
+        uint32_t raw=board_keys(),stable=hb_sample(&keys,raw,now);
+        layer_output_t out=map_layer(&layer,&tx_board,selector.stable,raw,stable,keys.blocked);
+        if(out.changed){
+            cancel_game_burst();
+            pair_requested=false;
+        }
+        if(out.local&(1u<<OLED_TOGGLE))oled=!oled;
+        if(out.local&(1u<<RGB_TOGGLE))rgb=!rgb;
+        if(out.local&(1u<<PAIR))pair_requested=true;
+        snapshot_t item={out.buttons,HITBOX_FLAG_SOCD_MODE |
+            (selector.stable==LOCKED?HITBOX_FLAG_TOURNAMENT_LOCK:0)};
+        if(raw!=last_raw || out.changed)activity=now;
+        last_raw=raw;
+        if(first || resumed || out.changed || item.buttons!=prev.buttons || item.flags!=prev.flags){
+            enqueue(item);prev=item;
         }
         first=resumed=false;
+        if(pair_requested && !busy && !count && selector.stable==SPECIAL){
+            pair_requested=false;
+            if(tx_pair_allowed()){
+                NVIC_DisableIRQ(RADIO_IRQn);
+                NRF_RADIO->INTENCLR=RADIO_INTENCLR_DISABLED_Msk;
+                pair_window(true);
+                NRF_RADIO->EVENTS_DISABLED=0;
+                NVIC_ClearPendingIRQ(RADIO_IRQn);
+                NRF_RADIO->INTENSET=RADIO_INTENSET_DISABLED_Msk;
+                NVIC_EnableIRQ(RADIO_IRQn);
+                crystal=false;
+                layer.suppressed|=board_keys();
+                activity=now_us();resumed=true;continue;
+            }
+        }
         enum tx_power power=tx_power_state(now,activity,raw!=0,keys.blocked!=0,busy || count);
         if(power==TX_DEEP){
             if(crystal){NRF_CLOCK->TASKS_HFCLKSTOP=1;crystal=false;}
-            deep_wait();
+            ui_sleep();
+            deep_wait(switches);
             activity=now_us();
             measured=activity; // service the waking edge before the next ADC sample
             resumed=true;
@@ -200,13 +241,14 @@ static void run(void)
             item=queue[head];
             head=(head+1)%QUEUE_SIZE;
             --count;
-            start_burst(item,exp.battery);
+            start_burst(item,battery);
             sent=now;
         } else if (!busy && now-sent >= HEARTBEAT_US) {
             item.flags |= HITBOX_FLAG_HEARTBEAT;
-            start_burst(item,exp.battery);
+            start_burst(item,battery);
             sent=now;
         }
+        ui_update(oled,rgb,selector.stable,battery);
         bool sleeping = power==TX_LIGHT;
         if (sleeping && !busy && crystal) {
             NRF_CLOCK->TASKS_HFCLKSTOP = 1;
@@ -215,7 +257,9 @@ static void run(void)
         // Four LF ticks while active, at most one 40 ms heartbeat in System ON sleep.
         uint32_t until = now - sent >= HEARTBEAT_US ? 0 : HEARTBEAT_US - (now-sent);
         unsigned ticks = sleeping ? 2u + until*32768u/1000000u : 4u;
-        idle_until_input(direct, exp_ok, ticks);
+        // Keep selector confirmation and fault deadlines bounded in light sleep.
+        if(tx_board.selector==ANALOG_SELECTOR && ticks>164)ticks=164;
+        idle_until_input(raw,switches,ticks);
     }
 }
 

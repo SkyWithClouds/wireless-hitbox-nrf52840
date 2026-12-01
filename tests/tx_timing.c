@@ -35,15 +35,9 @@ int main(void)
     }
     printf("All %u hops x %u channels covered; latest guaranteed copy %u\n",
            RF_DWELL_US+RF_SOF_EXTENSION_US+11, RF_CHANNELS, worst);
-    uint64_t used = (UINT64_C(1)<<SDA_PIN) | (UINT64_C(1)<<SCL_PIN) |
-        (UINT64_C(1)<<INT_AIN_PIN) | (UINT64_C(1)<<13) | (UINT64_C(1)<<18);
-    for(unsigned i=0; i<18; ++i) {
-        uint64_t bit=UINT64_C(1)<<key_pin[i];
-        assert(!(used & bit));
-        used |= bit;
-    }
-    assert(battery_percent(-1)==0 && battery_percent(4095)==100);
-    assert(battery_percent(2134)==40);
-    for(int i=1;i<4096;i++) assert(battery_percent(i)>=battery_percent(i-1));
+    assert(board_valid(&tx_board,NULL));
+    assert(battery_percent_mv(-1)==0 && battery_percent_mv(5000)==100);
+    assert(battery_percent_mv(3750)==40);
+    for(int i=1;i<5000;i++)assert(battery_percent_mv(i)>=battery_percent_mv(i-1));
     return 0;
 }

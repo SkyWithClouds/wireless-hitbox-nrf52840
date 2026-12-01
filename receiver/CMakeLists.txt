@@ -12,4 +12,7 @@ target_link_options(${target} PRIVATE -mcpu=cortex-m4 -mthumb -nostartfiles -T${
 
 endfunction()
 radio_target(v2_rx_nrf52840_bridge.elf ROLE_RX_BRIDGE bridge.c)
-radio_target(v2_tx_nrf52840.elf ROLE_TX_INTEGRATED ${rf_src}/tx.c ${rf_src}/tx_io.c)
+include(../tools/tx_board.cmake)
+radio_target(v2_tx_nrf52840.elf ROLE_TX_INTEGRATED ${rf_src}/tx.c ${rf_src}/tx_io.c
+  ${rf_src}/config.c ${rf_src}/ui.c)
+target_include_directories(v2_tx_nrf52840.elf PRIVATE ${tx_board_dir})

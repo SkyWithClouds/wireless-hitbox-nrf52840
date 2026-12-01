@@ -1,10 +1,16 @@
 #pragma once
-#include <stdbool.h>
-#include <stdint.h>
+#include "layers.h"
+#include "nrf52840.h"
+#include "nrf52840_bitfields.h"
 
-typedef struct { uint8_t functions, battery; bool locked; } expansion_t;
-void board_init(void);
+bool board_init(void);
 uint32_t board_keys(void);
-bool interrupt_low(void);
-void board_arm_wakeup(uint32_t raw, bool expander_irq);
-bool board_expansion(expansion_t *state, bool sample_battery);
+void board_arm_wakeup(uint32_t raw,unsigned switches);
+unsigned board_switches(void);
+enum tx_mode board_sample_mode(void);
+bool board_battery(uint8_t *percent);
+static inline NRF_GPIO_Type *gpio_port(int pin){return pin<32?NRF_P0:NRF_P1;}
+void gpio_isolate(int pin);
+void gpio_output(int pin,bool high);
+void ui_update(bool oled,bool rgb,enum tx_mode mode,unsigned battery);
+void ui_sleep(void);

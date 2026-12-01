@@ -1,0 +1,5 @@
+set(TX_BOARD "promicro" CACHE STRING "TX board directory under boards/")
+set(tx_board_dir "${CMAKE_CURRENT_LIST_DIR}/../boards/${TX_BOARD}")
+if(NOT TX_BOARD MATCHES "^[A-Za-z0-9_-]+$" OR NOT EXISTS "${tx_board_dir}/board_config.h")
+  message(FATAL_ERROR "Unknown TX_BOARD: ${TX_BOARD}")
+endif()

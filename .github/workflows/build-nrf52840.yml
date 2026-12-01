@@ -24,7 +24,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: SkyWithClouds/wireless-hitbox-at32f405
-          ref: c3c0cbd230eea34739494863268475d6d984222f
+          ref: 2366df7d631b26841bbd829e3475f6f3b23a3181
           path: peer
           persist-credentials: false
       - name: Verify protocol and golden-vector parity
@@ -102,6 +102,11 @@ jobs:
               sha256sum -c SHA256SUMS
             )
           done
+          echo "baea38220f11227931ecb791569636f9f6da162a2b7adbc3214a1cbf275c7daf  dist/v2_rx_nrf52840_bridge/v2_rx_nrf52840_bridge.uf2" | sha256sum -c -
+      - name: Cross-link alternate TX board
+        run: |
+          cmake -S receiver -B alternate -G Ninja -DTX_BOARD=minimal -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/arm.cmake"
+          cmake --build alternate --target v2_tx_nrf52840.elf
       - uses: actions/upload-artifact@v4
         with:
           name: v2_rx_nrf52840_bridge
