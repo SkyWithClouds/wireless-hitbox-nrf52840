@@ -95,7 +95,7 @@ jobs:
               cmp roundtrip "$name.bin"
               rm roundtrip
               python3 ../../tools/uf2conv.py "$name.bin" 0x26000 0xada52840 "$name.uf2"
-              python3 ../../tools/verify_image.py "$name" 0x26000 0xed000 0xada52840
+              python3 ../../tools/verify_image.py "$name" 0x26000 0xeb000 0xada52840
               sha256sum *.elf *.hex *.bin *.uf2 > SHA256SUMS
               sha256sum -c SHA256SUMS
             )

@@ -1,5 +1,6 @@
 #include "input.h"
 #include "power.h"
+#include "network.h"
 #include "radio_config.h"
 #include "tx_io.h"
 #include "protocol.h"
@@ -17,7 +18,7 @@ static uint32_t elapsed_us, last_tick, fraction;
 static uint32_t now_us(void)
 {
     uint32_t tick = NRF_RTC2->COUNTER;
-    uint32_t scaled = ((tick - last_tick) & RTC_MASK) * 15625u + fraction;
+    uint64_t scaled = (uint64_t)((tick - last_tick) & RTC_MASK) * 15625u + fraction;
     last_tick = tick;
     fraction = scaled & 511;
     elapsed_us += scaled >> 9;
@@ -45,7 +46,7 @@ static void start_burst(snapshot_t item, uint8_t battery)
         crystal = true;
     }
     NRF_RADIO->PACKETPTR = (uintptr_t)wire;
-    NRF_RADIO->FREQUENCY = frequencies[0];
+    NRF_RADIO->FREQUENCY = game_network.channel[0];
     NRF_RADIO->EVENTS_DISABLED = 0;
     copy = 0;
     busy = true;
@@ -61,7 +62,7 @@ static void radio_irq(void)
 {
     NRF_RADIO->EVENTS_DISABLED = 0;
     if (++copy < RF_COPIES) {
-        NRF_RADIO->FREQUENCY = frequencies[copy % RF_CHANNELS];
+        NRF_RADIO->FREQUENCY = game_network.channel[copy % RF_CHANNELS];
         NRF_TIMER2->CC[0] = 16 + copy * RF_SLOT_US;
     } else {
         NRF_PPI->CHENCLR = 1;
@@ -134,7 +135,13 @@ static void run(void)
     NRF_RTC2->TASKS_CLEAR = 1;
     NRF_RTC2->TASKS_START = 1;
     NRF_RTC2->INTENSET = RTC_INTENSET_COMPARE0_Msk;
+    network_load();
+    expansion_t boot={0};
+    bool pairing_keys=board_expansion(&boot,false) && !boot.locked && (boot.functions&17)==17;
+    if(pairing_keys)pair_window(true);
     configure_radio();
+    NRF_RADIO->BASE0=game_network.base;
+    NRF_RADIO->PREFIX0=game_network.prefix;
     NRF_RADIO->TXADDRESS = 0;
     NRF_RADIO->INTENSET = RADIO_INTENSET_DISABLED_Msk;
     NRF_TIMER2->PRESCALER = 4;
@@ -162,8 +169,9 @@ static void run(void)
             refreshed = now;
             if (adc) measured = now;
         }
+        if(pairing_keys && !(exp.functions&17))pairing_keys=false;
         uint32_t direct = board_keys();
-        uint32_t raw = direct | ((uint32_t)exp.functions << HB_F1);
+        uint32_t raw = direct | ((uint32_t)(pairing_keys ? exp.functions&~17u : exp.functions) << HB_F1);
         uint32_t stable = hb_sample(&keys,raw,now);
         snapshot_t item = {.buttons=hb_clean(stable,exp.locked),
             .flags=HITBOX_FLAG_SOCD_MODE | (exp.locked ? HITBOX_FLAG_TOURNAMENT_LOCK : 0)};

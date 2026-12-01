@@ -6,6 +6,7 @@
 
 enum { CS = 17, SCK = 20, MISO = 22, MOSI = 24, SOF = 11, IRQ_MASK = 1 };
 #include "radio_config.h"
+#include "network.h"
 static uint8_t radio_frame[12] __attribute__((aligned(4)));
 static uint8_t dma_frame[12] __attribute__((aligned(4)));
 static uint8_t pending[12];
@@ -89,16 +90,33 @@ static void run(void)
     NRF_CLOCK->EVENTS_HFCLKSTARTED = 0;
     NRF_CLOCK->TASKS_HFCLKSTART = 1;
     while (!(NRF_CLOCK->HFCLKSTAT & CLOCK_HFCLKSTAT_SRC_Msk)) {}
+    network_load();
     configure_radio();
+    NRF_RADIO->BASE0=game_network.base;NRF_RADIO->PREFIX0=game_network.prefix;
     NRF_RADIO->RXADDRESSES = 1;
     NRF_RADIO->PACKETPTR = (uintptr_t)radio_frame;
     unsigned channel = 0;
     uint32_t started = micros();
-    NRF_RADIO->FREQUENCY = frequencies[channel];
+    NRF_RADIO->FREQUENCY = game_network.channel[channel];
     NRF_RADIO->TASKS_RXEN = 1;
+    bool pulse_handled=false;
     for (;;) {
         service_spi();
         uint32_t now = micros();
+        // A 20 ms high command on SYNC_SOF is distinct from a USB microframe pulse.
+        bool high=(NRF_P0->IN & (1u<<SOF))!=0;
+        if(!high)pulse_handled=false;
+        if(high && !pulse_handled && now-NRF_TIMER2->CC[1]>=5000u){
+            pulse_handled=true;
+            pair_window(false);
+            sequence=(rf_sequence_t){0};
+            channel=0; started=micros();
+            NRF_RADIO->RXADDRESSES=1;
+            NRF_RADIO->PACKETPTR=(uintptr_t)radio_frame;
+            NRF_RADIO->FREQUENCY=game_network.channel[channel];
+            NRF_RADIO->TASKS_RXEN=1;
+            continue;
+        }
         bool hop = now-started >= RF_DWELL_US;
         /* Prefer switching just after SOF, but free-run if J1 is absent. */
         if (hop && now-started < RF_DWELL_US + RF_SOF_EXTENSION_US && now-NRF_TIMER2->CC[1] < 125 &&
@@ -112,8 +130,8 @@ static void run(void)
         NRF_RADIO->EVENTS_END = 0;
         NRF_RADIO->EVENTS_DISABLED = 0;
         if (hop) {
-            channel = (channel + 1) % sizeof(frequencies);
-            NRF_RADIO->FREQUENCY = frequencies[channel];
+            channel = (channel + 1) % RF_CHANNELS;
+            NRF_RADIO->FREQUENCY = game_network.channel[channel];
             started = now;
         }
         NRF_RADIO->TASKS_RXEN = 1;

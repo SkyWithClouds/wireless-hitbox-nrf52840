@@ -1,0 +1,122 @@
+#include "pair_protocol.h"
+#include "radio_config.h"
+#include <string.h>
+
+// Last two application pages. The Adafruit loader owns the top of the chip.
+extern const slot_t __network_a, __network_b;
+static const slot_t *const slots[]={&__network_a,&__network_b};
+network_t game_network;
+void network_load(void)
+{
+    int i=newest_slot(slots[0],slots[1]);
+    game_network=i<0?network_default:slots[i]->net;
+}
+
+static bool persist(uint32_t id)
+{
+    int active=newest_slot(slots[0],slots[1]);
+    if(active>=0 && slots[active]->net.base==id)return true;
+    slot_t record=make_slot(network_for(id),active<0?1:slots[active]->generation+1);
+    volatile uint32_t *dst=(volatile uint32_t *)(uintptr_t)slots[active==0?1:0];
+    uint32_t words[sizeof(record)/4];
+    memcpy(words,&record,sizeof(words));
+    NRF_NVMC->CONFIG=NVMC_CONFIG_WEN_Een;
+    while(!NRF_NVMC->READY){}
+    NRF_NVMC->ERASEPAGE=(uintptr_t)dst;
+    while(!NRF_NVMC->READY){}
+    NRF_NVMC->CONFIG=NVMC_CONFIG_WEN_Wen;
+    while(!NRF_NVMC->READY){}
+    for(unsigned i=1;i<sizeof(words)/4;i++){
+        dst[i]=words[i];while(!NRF_NVMC->READY){}
+    }
+    dst[0]=words[0];while(!NRF_NVMC->READY){} // commit marker last
+    NRF_NVMC->CONFIG=NVMC_CONFIG_WEN_Ren;
+    while(!NRF_NVMC->READY){}
+    __DSB();
+    network_load();
+    return game_network.base==id;
+}
+
+static uint32_t micros3(void){NRF_TIMER3->TASKS_CAPTURE[0]=1;return NRF_TIMER3->CC[0];}
+static void delay_us(unsigned us){uint32_t t=micros3();while(micros3()-t<us){}}
+static uint32_t entropy(void)
+{
+    uint32_t value=0;
+    NRF_RNG->CONFIG=1;
+    NRF_RNG->EVENTS_VALRDY=0;
+    NRF_RNG->TASKS_START=1;
+    for(unsigned i=0;i<4;i++){
+        while(!NRF_RNG->EVENTS_VALRDY){}
+        value=(value<<8)|NRF_RNG->VALUE;
+        NRF_RNG->EVENTS_VALRDY=0;
+    }
+    NRF_RNG->TASKS_STOP=1;
+    return value;
+}
+static void stop_radio(void)
+{
+    if(NRF_RADIO->STATE!=RADIO_STATE_STATE_Disabled){
+        NRF_RADIO->EVENTS_DISABLED=0;
+        NRF_RADIO->TASKS_DISABLE=1;
+        while(NRF_RADIO->STATE!=RADIO_STATE_STATE_Disabled){}
+    }
+    NRF_RADIO->EVENTS_END=NRF_RADIO->EVENTS_DISABLED=0;
+}
+static bool exchange(bool send,pair_frame_t *frame,unsigned budget)
+{
+    NRF_RADIO->PACKETPTR=(uintptr_t)frame;
+    NRF_RADIO->EVENTS_END=NRF_RADIO->EVENTS_DISABLED=0;
+    NRF_RADIO->EVENTS_RSSIEND=0;
+    __DMB();
+    if(send)NRF_RADIO->TASKS_TXEN=1;else NRF_RADIO->TASKS_RXEN=1;
+    uint32_t start=micros3();
+    while(!NRF_RADIO->EVENTS_DISABLED && micros3()-start<budget){}
+    bool ok=NRF_RADIO->EVENTS_END && (send || (NRF_RADIO->CRCSTATUS && NRF_RADIO->EVENTS_RSSIEND && NRF_RADIO->RSSISAMPLE<=55));
+    stop_radio();
+    return ok;
+}
+
+void pair_window(bool transmitter)
+{
+    NRF_CLOCK->TASKS_HFCLKSTART=1;
+    while(!(NRF_CLOCK->HFCLKSTAT&CLOCK_HFCLKSTAT_SRC_Msk)){}
+    stop_radio();
+    NRF_TIMER3->BITMODE=TIMER_BITMODE_BITMODE_32Bit;
+    NRF_TIMER3->PRESCALER=4;
+    NRF_TIMER3->TASKS_CLEAR=1;NRF_TIMER3->TASKS_START=1;
+    uint32_t proposal;
+    do {proposal=entropy();} while(!valid_id(proposal) || proposal==game_network.base);
+    pair_session_t session={.token=transmitter?proposal:0};
+    configure_radio();
+    NRF_RADIO->BASE0=PAIR_BASE;NRF_RADIO->PREFIX0=0x97;
+    NRF_RADIO->TXADDRESS=0;NRF_RADIO->RXADDRESSES=1;NRF_RADIO->FREQUENCY=25;
+    NRF_RADIO->TXPOWER=RADIO_TXPOWER_TXPOWER_Neg20dBm;
+    NRF_RADIO->SHORTS|=RADIO_SHORTS_ADDRESS_RSSISTART_Msk|RADIO_SHORTS_DISABLED_RSSISTOP_Msk;
+    unsigned op=HELLO;
+    uint32_t start=micros3();
+    while(micros3()-start<20000000u){
+        pair_frame_t m={op,session.token,session.id};
+        if(transmitter)exchange(true,&m,500);
+        if(!exchange(false,&m,transmitter?6000:14000))continue;
+        unsigned reply=transmitter?tx_step(&session,m):rx_step(&session,m,proposal);
+        if(!reply)continue;
+        if((!transmitter && reply==STORED) || (transmitter && reply==FINISH)){
+            if(!session.committed && !persist(session.id))break;
+            session.committed=true;
+        }
+        if(!transmitter && reply==FINISH)break;
+        op=reply;
+        if(!transmitter || reply==FINISH){
+            m=(pair_frame_t){reply,session.token,session.id};
+            delay_us(220);
+            exchange(true,&m,500);
+            if(transmitter)break;
+        }
+    }
+    stop_radio();
+    NRF_RADIO->TXPOWER=RADIO_TXPOWER_TXPOWER_0dBm;
+    NRF_TIMER3->TASKS_STOP=1;
+    configure_radio();
+    NRF_RADIO->BASE0=game_network.base;NRF_RADIO->PREFIX0=game_network.prefix;
+    if(transmitter)NRF_CLOCK->TASKS_HFCLKSTOP=1;
+}
