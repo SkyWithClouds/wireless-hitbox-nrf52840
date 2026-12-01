@@ -1,21 +1,53 @@
-name: Build and Test nRF52840
+name: Build and Test nrf52840
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
   workflow_dispatch:
 
-jobs:
-  protocol-tests:
-    name: Protocol Unit Tests
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+permissions:
+  contents: read
 
-      - name: Compile and run protocol tests
+jobs:
+  protocol:
+    name: V2 protocol and Cortex-M4 ABI
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out versioned peer contract
+        uses: actions/checkout@v4
+        with:
+          repository: SkyWithClouds/wireless-hitbox-at32f405
+          ref: 8c48acc0b04bf0cb3f7174d3a3a6b4224157be9c
+          path: peer
+          persist-credentials: false
+      - name: Verify protocol and golden-vector parity
         run: |
-          gcc -std=c11 -Wall -Wextra -Werror -pedantic -O2 tests/test_protocol.c -o test_protocol
-          ./test_protocol
+          cmp common/protocol.h peer/common/protocol.h
+          cmp tests/test_protocol.c peer/tests/test_protocol.c
+          mkdir evidence
+          sha256sum common/protocol.h tests/test_protocol.c > evidence/SHA256SUMS
+          git rev-parse HEAD > evidence/source-commit.txt
+          git -C peer rev-parse HEAD > evidence/peer-commit.txt
+      - name: Run C unit tests
+        run: |
+          cmake -S . -B build -G Ninja
+          cmake --build build
+          ctest --test-dir build --output-on-failure --output-junit "$PWD/evidence/tests.xml"
+      - name: Compile protocol tests for the target ABI
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-dev
+          arm-none-eabi-gcc -std=c11 -mcpu=cortex-m4 -mthumb -Os -Wall -Wextra -Werror -c tests/test_protocol.c -o build/protocol.o
+          arm-none-eabi-readelf -A build/protocol.o > evidence/arm-attributes.txt
+      - name: Upload protocol test results
+        uses: actions/upload-artifact@v4
+        with:
+          name: nrf52840-protocol-evidence
+          path: evidence/
+          if-no-files-found: error
