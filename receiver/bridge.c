@@ -6,7 +6,7 @@
 
 enum { CS = 17, SCK = 20, MISO = 22, MOSI = 24, SOF = 11, IRQ_MASK = 1 };
 #include "radio_config.h"
-#include "network.h"
+#include "pair_protocol.h"
 static uint8_t radio_frame[12] __attribute__((aligned(4)));
 static uint8_t dma_frame[12] __attribute__((aligned(4)));
 static uint8_t pending[12];
@@ -106,7 +106,7 @@ static void run(void)
         // A 20 ms high command on SYNC_SOF is distinct from a USB microframe pulse.
         bool high=(NRF_P0->IN & (1u<<SOF))!=0;
         if(!high)pulse_handled=false;
-        if(high && !pulse_handled && now-NRF_TIMER2->CC[1]>=5000u){
+        if(!pulse_handled && pairing_strobe(high,now,NRF_TIMER2->CC[1])){
             pulse_handled=true;
             pair_window(false);
             sequence=(rf_sequence_t){0};

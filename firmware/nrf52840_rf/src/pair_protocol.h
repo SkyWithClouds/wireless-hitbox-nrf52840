@@ -26,3 +26,11 @@ static inline unsigned tx_step(pair_session_t *s,pair_frame_t m)
     if(m.op==STORED && m.id==s->id)return FINISH;
     return 0;
 }
+
+static inline bool pairing_strobe(bool high,uint32_t sampled,uint32_t rising)
+{
+    uint32_t age=sampled-rising;
+    // Capture can update between sampling the counter and reading GPIO.
+    // Reject that future capture to avoid promoting a normal HS SOF pulse.
+    return high && age>=5000 && age<0x80000000u;
+}

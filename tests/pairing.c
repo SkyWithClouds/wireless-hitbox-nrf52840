@@ -19,6 +19,8 @@ static void pair(uint32_t token,uint32_t id)
 }
 int main(void)
 {
+    assert(!pairing_strobe(true,100,101) && !pairing_strobe(true,110,100));
+    assert(pairing_strobe(true,4999,UINT32_MAX-1) && !pairing_strobe(false,5001,0));
     pair(11,0x12345678);pair(12,0x89abcdef);
     assert(net_crc("123456789",9)==0xcbf43926u);
     slot_t old=make_slot(network_for(0x12345678),UINT32_MAX);
