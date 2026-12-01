@@ -7,7 +7,7 @@ function(radio_target target role)
 add_executable(${target} ${ARGN} ${rf_src}/pairing.c)
 target_include_directories(${target} PRIVATE ${rf_src} ${mdk} ../deps/cmsis/CMSIS/Core/Include ../common)
 target_compile_definitions(${target} PRIVATE ${role} NRF52840_XXAA)
-target_compile_options(${target} PRIVATE -mcpu=cortex-m4 -mthumb -Os -ffreestanding -Wall -Wextra)
+target_compile_options(${target} PRIVATE -fstack-usage -mcpu=cortex-m4 -mthumb -Os -ffreestanding -Wall -Wextra)
 target_link_options(${target} PRIVATE -mcpu=cortex-m4 -mthumb -nostartfiles -T${CMAKE_CURRENT_SOURCE_DIR}/supermini.ld --specs=nosys.specs)
 
 endfunction()

@@ -3,6 +3,7 @@ name: Build and Test nrf52840
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -23,7 +24,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: SkyWithClouds/wireless-hitbox-at32f405
-          ref: c5f4ad25aca411aa041d8512b70f3e06df91dc20
+          ref: c3c0cbd230eea34739494863268475d6d984222f
           path: peer
           persist-credentials: false
       - name: Verify protocol and golden-vector parity
@@ -110,3 +111,54 @@ jobs:
           name: v2_tx_nrf52840
           path: dist/v2_tx_nrf52840/
           if-no-files-found: error
+
+      - name: Check flash, RAM and static stack budgets
+        run: |
+          for target in v2_rx_nrf52840_bridge v2_tx_nrf52840; do
+            python3 tools/stack_budget.py "image/$target.elf" "image/CMakeFiles/$target.elf.dir" 2048 | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+        shell: bash
+      - name: Verify release manifest for every target
+        run: |
+          python3 tools/release_assets.py dist/v2_rx_nrf52840_bridge dist/v2_tx_nrf52840
+          (cd release-assets && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets/
+          if-no-files-found: error
+
+  release:
+    name: Publish verified tag assets
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: protocol
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: assets
+      - name: Publish after all assets are uploaded
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd assets
+          sha256sum -c SHA256SUMS
+          if gh release view "$TAG" --json isDraft >/dev/null 2>&1; then
+            if [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == false ]]; then
+              gh release download "$TAG" --dir "$RUNNER_TEMP/published"
+              diff -qr . "$RUNNER_TEMP/published"
+              exit 0
+            fi
+          else
+            gh release create "$TAG" --verify-tag --draft --title "$TAG" --notes "Firmware built from $GITHUB_SHA. Verify downloads with SHA256SUMS."
+          fi
+          gh release upload "$TAG" ./* --clobber
+          gh release edit "$TAG" --draft=false
