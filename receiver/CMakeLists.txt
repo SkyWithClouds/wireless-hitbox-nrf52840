@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(rx_bridge C)
+set(CMAKE_C_STANDARD 11)
 set(mdk ${CMAKE_CURRENT_SOURCE_DIR}/../deps/nrfx/bsp/stable/mdk/nrf52/nrf52840)
 add_executable(v2_rx_nrf52840_bridge.elf bridge.c)
 target_include_directories(v2_rx_nrf52840_bridge.elf PRIVATE ${mdk} ../deps/cmsis/CMSIS/Core/Include ../common)

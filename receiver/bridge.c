@@ -1,6 +1,7 @@
 #include "nrf52840.h"
 #include "nrf52840_bitfields.h"
 #include "protocol.h"
+#include "sequence.h"
 #include <string.h>
 
 enum { CS = 17, SCK = 20, MISO = 22, MOSI = 24, SOF = 11, IRQ_MASK = 1 };
@@ -8,9 +9,8 @@ static const uint8_t frequencies[] = { 3, 41, 79 };
 static uint8_t radio_frame[12] __attribute__((aligned(4)));
 static uint8_t dma_frame[12] __attribute__((aligned(4)));
 static uint8_t pending[12];
-static bool waiting, advertised, have_sequence;
-static uint8_t previous;
-static uint32_t last_valid;
+static bool waiting, advertised;
+static rf_sequence_t sequence;
 
 static uint32_t micros(void)
 {
@@ -77,11 +77,7 @@ static void receive(uint32_t now)
 {
     hitbox_packet_t packet;
     if (!NRF_RADIO->CRCSTATUS || !hitbox_packet_decode(&packet, radio_frame)) return;
-    uint8_t delta = packet.seq_id - previous;
-    if (have_sequence && now-last_valid < 100000 && (delta == 0 || delta >= 128)) return;
-    last_valid = now;
-    previous = packet.seq_id;
-    have_sequence = true;
+    if (!accept_sequence(&sequence,packet.seq_id,now)) return;
     memcpy(pending, radio_frame, sizeof(pending));
     waiting = true;
     service_spi();
@@ -92,7 +88,7 @@ static void run(void)
     init_bridge();
     NRF_CLOCK->EVENTS_HFCLKSTARTED = 0;
     NRF_CLOCK->TASKS_HFCLKSTART = 1;
-    while (!NRF_CLOCK->EVENTS_HFCLKSTARTED) {}
+    while (!(NRF_CLOCK->HFCLKSTAT & CLOCK_HFCLKSTAT_SRC_Msk)) {}
     NRF_RADIO->POWER = 1;
     NRF_RADIO->MODE = RADIO_MODE_MODE_Nrf_2Mbit;
     NRF_RADIO->MODECNF0 = RADIO_MODECNF0_RU_Fast << RADIO_MODECNF0_RU_Pos;
