@@ -80,5 +80,9 @@ Buttons -> nRF52840(TX) ==[2Mbps RF, 40us RU_Fast]==> nRF52840(RX SPIS <=8MHz) -
   - 空闲时维持低频心跳包并进入低功耗休眠；按键状态变化时立即在 2–3 个非 Wi-Fi 重叠频点上连续突发 2–3 帧相同 `seq_id` 短包（间隔 ~120 µs）。
   - 接收端收到首帧 CRC8 通过且 `seq_id` 更新的包后立刻拉高 `RF_IRQ`，丢弃重复 `seq_id`。
 - **AT32F405 USB 层**：
-  - 采用 **CherryUSB** + **CherryUF2**（首次通过 `USB_FS`/DFU 刷入 CherryUF2，日常双击 `NRST` 在主 Type-C 口拖拽 `.uf2` 更新）。
+  - 采用 **CherryUSB Device (J1)**、**TinyUSB FIFO Host (J2)** 与 **CherryUF2**（首次通过 `USB_FS`/DFU 刷入 CherryUF2，日常双击 `NRST` 在主 Type-C 口拖拽 `.uf2` 更新）。
   - `gcc-arm-none-eabi` + CMake + Ninja 于 GitHub Actions (`ubuntu-latest`) 自动编译。
+
+## PCB4_1 USB stack decision
+
+J1 OTGHS1 uses CherryUSB Device. J2 OTGFS1 on PA11/PA12 uses TinyUSB Host with DWC2 FIFO interrupts and DMA disabled. PC mode gates the FS controller clock, disables its NVIC interrupt and holds PA8 low. Only console mode with PA9 high can enable J2. PA9 falling disconnects J1 and clears PA8. Initial bench acceptance uses a PC for both negotiated speeds. Console and authenticator compatibility require separate evidence.

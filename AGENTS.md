@@ -26,3 +26,7 @@ All development, building, testing, and artifact packaging must run on GitHub (`
 - Target bootloader: `SuperMini nRF52840` Adafruit UF2 Bootloader (`0x26000` app offset) — output `.uf2`, `.hex`, `.bin`.
 - Deliverables: `v2_rx_nrf52840_bridge.uf2` and `v2_tx_nrf52840.uf2`.
 - Extend `.github/workflows/build-nrf52840.yml` so every push runs `tests/test_protocol.c` AND builds both UF2 targets on `ubuntu-latest`, uploading downloadable Artifacts. Keep the workflow green on every commit.
+
+## PCB4_1 USB stack decision
+
+J1 OTGHS1 uses CherryUSB Device. J2 OTGFS1 on PA11/PA12 uses TinyUSB Host with DWC2 FIFO interrupts and DMA disabled. PC mode gates the FS controller clock, disables its NVIC interrupt and holds PA8 low. Only console mode with PA9 high can enable J2. PA9 falling disconnects J1 and clears PA8. Initial bench acceptance uses a PC for both negotiated speeds. Console and authenticator compatibility require separate evidence.

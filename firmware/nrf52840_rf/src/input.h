@@ -1,5 +1,5 @@
 #pragma once
-#include "protocol.h"
+#include "buttons.h"
 
 // One independent eager lockout per switch. Unsigned elapsed time survives wrap.
 typedef struct {
@@ -23,7 +23,5 @@ static inline uint32_t hb_sample(hb_keys_t *k, uint32_t raw, uint32_t now_us)
 
 static inline uint32_t hb_clean(uint32_t keys, bool locked)
 {
-    if ((keys & 3) == 3) keys &= ~3u;
-    if ((keys & 12) == 12) keys &= ~12u;
-    return locked ? keys & ((1u << 18) - 1) : keys;
+    return hitbox_report_buttons(keys, locked);
 }
