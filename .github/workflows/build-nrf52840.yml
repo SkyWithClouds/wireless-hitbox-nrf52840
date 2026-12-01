@@ -39,6 +39,7 @@ jobs:
           git -C peer rev-parse HEAD > evidence/peer-commit.txt
       - name: Run C unit tests
         run: |
+          python3 tools/network_slot.py --slot a --base 0x12345678 --prefix 0x9a --channels 4 42 72 --generation 1 > evidence/custom-network.hex
           cmake -S . -B build -G Ninja
           cmake --build build
           ctest --test-dir build --output-on-failure --output-junit "$PWD/evidence/tests.xml"
