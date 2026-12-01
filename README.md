@@ -27,4 +27,4 @@ V2 一体式 8kHz 无线 Hitbox 项目 **nRF52840 固件仓库**（与 [`wireles
 
 详细硬件引脚表与协议定义见 [docs/SPEC_OVERVIEW.md](docs/SPEC_OVERVIEW.md)。
 
-阶段 2 的交付是 [PCB4_1 接收桥](receiver/bridge.c)。Actions 中下载 v2_rx_nrf52840_bridge，按[模组烧录说明](docs/RX_FLASH.md)检查应用地址。[按键位分配](docs/BUTTONS.md)与 AT32 仓做逐字节比对。发射端整机镜像属于后续阶段。
+阶段 2 的交付是 [PCB4_1 接收桥](receiver/bridge.c)。Actions 中下载 v2_rx_nrf52840_bridge，按[模组烧录说明](docs/RX_FLASH.md)检查应用地址。[按键位分配](docs/BUTTONS.md)与 AT32 仓做逐字节比对。同一运行的 v2_tx_nrf52840 包用于 DSH-01。见[原理图引脚表](docs/TX_PINOUT.md)和[端到端台架步骤](docs/TX_FLASH_AND_BENCH.md)。

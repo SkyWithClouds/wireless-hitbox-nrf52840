@@ -20,7 +20,7 @@ All development, building, testing, and artifact packaging must run on GitHub (`
    - **CPT Tournament Compliance**: Built-in CPT SOCD cleaning (Left+Right=Neutral, Up+Down=Neutral). **NO hardware macros and NO Turbo/rapid-fire**.
 3. **RF Physical Layer**:
    - `RADIO_MODE_MODE_Nrf_2Mbit` (2 Mbps), `NRF_RADIO->MODECNF0 |= RADIO_MODECNF0_RU_Fast` (40 µs ramp-up).
-   - Event-driven 2–3 packet bursts across 2–3 non-Wi-Fi-overlapping channels (~120 µs inter-frame gap); low-rate heartbeat + low-power sleep when idle.
+   - DSH-01 uses three rounds of three channels with 160 µs TXEN spacing (see tests/tx_timing.c); low-rate heartbeat + low-power sleep when idle.
 
 ## Build Targets & CI Requirements
 - Target bootloader: `SuperMini nRF52840` Adafruit UF2 Bootloader (`0x26000` app offset) — output `.uf2`, `.hex`, `.bin`.

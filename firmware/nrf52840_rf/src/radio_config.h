@@ -1,0 +1,19 @@
+#pragma once
+#include "nrf52840.h"
+#include "nrf52840_bitfields.h"
+#include "air.h"
+
+static inline void configure_radio(void)
+{
+    NRF_RADIO->POWER = 1;
+    NRF_RADIO->MODE = RADIO_MODE_MODE_Nrf_2Mbit;
+    NRF_RADIO->MODECNF0 = RADIO_MODECNF0_RU_Fast << RADIO_MODECNF0_RU_Pos;
+    NRF_RADIO->PCNF0 = RADIO_PCNF0_PLEN_16bit << RADIO_PCNF0_PLEN_Pos;
+    NRF_RADIO->PCNF1 = 12 | (12 << RADIO_PCNF1_STATLEN_Pos) | (4 << RADIO_PCNF1_BALEN_Pos);
+    NRF_RADIO->BASE0 = 0x42485832;
+    NRF_RADIO->PREFIX0 = 0xc7;
+    NRF_RADIO->CRCCNF = 2;
+    NRF_RADIO->CRCPOLY = 0x11021;
+    NRF_RADIO->CRCINIT = 0xffff;
+    NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk | RADIO_SHORTS_END_DISABLE_Msk;
+}

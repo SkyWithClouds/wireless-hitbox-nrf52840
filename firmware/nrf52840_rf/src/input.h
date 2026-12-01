@@ -11,7 +11,7 @@ static inline uint32_t hb_sample(hb_keys_t *k, uint32_t raw, uint32_t now_us)
 {
     for (unsigned i = 0; i < 23; ++i) {
         uint32_t bit = 1u << i;
-        if (now_us - k->changed_at[i] >= 5000) k->blocked &= ~bit;
+        if ((k->blocked & bit) && now_us - k->changed_at[i] >= 5000) k->blocked &= ~bit;
         if (((raw ^ k->state) & bit) && !(k->blocked & bit)) {
             k->state ^= bit;
             k->blocked |= bit;

@@ -77,7 +77,7 @@ Buttons -> nRF52840(TX) ==[2Mbps RF, 40us RU_Fast]==> nRF52840(RX SPIS <=8MHz) -
   - `magic (0xA5)`、`seq_id (0-255)`、`flags`（`bit0`: SOCD、`bit1`: 赛事锁、`bit2`: 心跳、`bit3`: 模式切换）、`battery_pct (0-100)`、`uint32_t buttons`、`int8_t lx/ly`、`reserved (0)`、`crc8`（CRC-8/MAXIM 覆盖前 11 字节）。
 - **nRF52840 射频层**：
   - `RADIO_MODE_MODE_Nrf_2Mbit`（2 Mbps）+ `RADIO_MODECNF0_RU_Fast`（40 µs 快速起振）。
-  - 空闲时维持低频心跳包并进入低功耗休眠；按键状态变化时立即在 2–3 个非 Wi-Fi 重叠频点上连续突发 2–3 帧相同 `seq_id` 短包（间隔 ~120 µs）。
+  - 空闲时维持低频心跳包并进入低功耗休眠；DSH-01 使用三个频点、三轮相同序号的事件突发，TXEN 间距 160 µs，详见[相位边界与台架](TX_FLASH_AND_BENCH.md)。
   - 接收端收到首帧 CRC8 通过且 `seq_id` 更新的包后立刻拉高 `RF_IRQ`，丢弃重复 `seq_id`。
 - **AT32F405 USB 层**：
   - 采用 **CherryUSB Device (J1)**、**TinyUSB FIFO Host (J2)** 与 **CherryUF2**（首次可在 J4 通过 SWD 按 HEX 地址刷入 PCB4_1 专用 CherryUF2；J2 为 Host 口，日常双击 `NRST` 在主 Type-C 口拖拽 `.uf2` 更新）。
@@ -86,3 +86,5 @@ Buttons -> nRF52840(TX) ==[2Mbps RF, 40us RU_Fast]==> nRF52840(RX SPIS <=8MHz) -
 ## PCB4_1 USB stack decision
 
 J1 OTGHS1 uses CherryUSB Device. J2 OTGFS1 on PA11/PA12 uses TinyUSB Host with DWC2 FIFO interrupts and DMA disabled. PC mode gates the FS controller clock, disables its NVIC interrupt and holds PA8 low. Only console mode with PA9 high can enable J2. PA9 falling disconnects J1 and clears PA8. Initial bench acceptance uses a PC for both negotiated speeds. Console and authenticator compatibility require separate evidence.
+
+发射端原理图使用 [DSH-01 完整引脚表](TX_PINOUT.md)。

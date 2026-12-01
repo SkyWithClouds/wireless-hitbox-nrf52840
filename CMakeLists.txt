@@ -13,3 +13,7 @@ add_test(NAME eager_socd_lock COMMAND input_test)
 add_executable(sequence_test tests/sequence.c)
 target_include_directories(sequence_test PRIVATE receiver)
 add_test(NAME rf_sequence_wrap_replay_resync COMMAND sequence_test)
+
+add_executable(tx_timing tests/tx_timing.c)
+target_include_directories(tx_timing PRIVATE firmware/nrf52840_rf/src)
+add_test(NAME tx_all_hop_phases_pins_and_battery COMMAND tx_timing)

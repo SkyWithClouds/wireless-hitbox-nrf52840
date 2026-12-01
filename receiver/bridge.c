@@ -5,7 +5,7 @@
 #include <string.h>
 
 enum { CS = 17, SCK = 20, MISO = 22, MOSI = 24, SOF = 11, IRQ_MASK = 1 };
-static const uint8_t frequencies[] = { 3, 41, 79 };
+#include "radio_config.h"
 static uint8_t radio_frame[12] __attribute__((aligned(4)));
 static uint8_t dma_frame[12] __attribute__((aligned(4)));
 static uint8_t pending[12];
@@ -89,18 +89,8 @@ static void run(void)
     NRF_CLOCK->EVENTS_HFCLKSTARTED = 0;
     NRF_CLOCK->TASKS_HFCLKSTART = 1;
     while (!(NRF_CLOCK->HFCLKSTAT & CLOCK_HFCLKSTAT_SRC_Msk)) {}
-    NRF_RADIO->POWER = 1;
-    NRF_RADIO->MODE = RADIO_MODE_MODE_Nrf_2Mbit;
-    NRF_RADIO->MODECNF0 = RADIO_MODECNF0_RU_Fast << RADIO_MODECNF0_RU_Pos;
-    NRF_RADIO->PCNF0 = RADIO_PCNF0_PLEN_16bit << RADIO_PCNF0_PLEN_Pos;
-    NRF_RADIO->PCNF1 = 12 | (12 << RADIO_PCNF1_STATLEN_Pos) | (4 << RADIO_PCNF1_BALEN_Pos);
-    NRF_RADIO->BASE0 = 0x42485832;
-    NRF_RADIO->PREFIX0 = 0xc7;
+    configure_radio();
     NRF_RADIO->RXADDRESSES = 1;
-    NRF_RADIO->CRCCNF = 2;
-    NRF_RADIO->CRCPOLY = 0x11021;
-    NRF_RADIO->CRCINIT = 0xffff;
-    NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk | RADIO_SHORTS_END_DISABLE_Msk;
     NRF_RADIO->PACKETPTR = (uintptr_t)radio_frame;
     unsigned channel = 0;
     uint32_t started = micros();
@@ -109,9 +99,9 @@ static void run(void)
     for (;;) {
         service_spi();
         uint32_t now = micros();
-        bool hop = now-started >= 750;
+        bool hop = now-started >= RF_DWELL_US;
         /* Prefer switching just after SOF, but free-run if J1 is absent. */
-        if (hop && now-started < 875 && now-NRF_TIMER2->CC[1] < 125 &&
+        if (hop && now-started < RF_DWELL_US + RF_SOF_EXTENSION_US && now-NRF_TIMER2->CC[1] < 125 &&
             now-NRF_TIMER2->CC[1] > 16) hop = false;
         if (!NRF_RADIO->EVENTS_DISABLED && !hop) continue;
         if (!NRF_RADIO->EVENTS_DISABLED) {
