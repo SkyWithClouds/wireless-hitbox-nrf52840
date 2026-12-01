@@ -173,6 +173,7 @@ static void run(void)
     uint32_t activity=0,sent=0,mode_time=0,measured=0,last_raw=0;
     uint8_t battery=0;
     bool first=true,resumed=false,oled=true,rgb=true,pair_requested=false;
+    bool selector_ready=tx_board.selector!=ANALOG_SELECTOR;
     snapshot_t prev={0};
     for(;;){
         uint32_t now=now_us();
@@ -192,23 +193,30 @@ static void run(void)
                 if(selector.samples!=3)selector.stable=LOCKED;
                 if(saved!=selector.stable)activity=now;
             }else confirm_mode(&selector,board_sample_mode(),now);
+            if(selector.samples==3 || now>=FAULT_US)selector_ready=true;
             mode_time=now;
         }
         if(first || now-measured>=5000000u){board_battery(&battery);measured=now;}
         uint32_t raw=board_keys(),stable=hb_sample(&keys,raw,now);
         layer_output_t out=map_layer(&layer,&tx_board,selector.stable,raw,stable,keys.blocked);
+        if(!selector_ready)out=(layer_output_t){0};
         if(out.changed){
             cancel_game_burst();
             pair_requested=false;
         }
         if(out.local&(1u<<OLED_TOGGLE))oled=!oled;
         if(out.local&(1u<<RGB_TOGGLE))rgb=!rgb;
-        if(out.local&(1u<<PAIR))pair_requested=true;
+        bool begin_pair=(out.local&(1u<<PAIR))!=0;
+        if(begin_pair){
+            cancel_game_burst();
+            pair_requested=true;
+        }
+        if(pair_requested)out.buttons=0;
         snapshot_t item={out.buttons,HITBOX_FLAG_SOCD_MODE |
             (selector.stable==LOCKED?HITBOX_FLAG_TOURNAMENT_LOCK:0)};
         if(raw!=last_raw || out.changed)activity=now;
         last_raw=raw;
-        if(first || resumed || out.changed || item.buttons!=prev.buttons || item.flags!=prev.flags){
+        if(first || resumed || out.changed || begin_pair || item.buttons!=prev.buttons || item.flags!=prev.flags){
             enqueue(item);prev=item;
         }
         first=resumed=false;

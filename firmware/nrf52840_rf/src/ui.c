@@ -92,7 +92,14 @@ static void pixels(bool black,enum tx_mode mode)
     NRF_PWM0->SHORTS=PWM_SHORTS_SEQEND0_STOP_Msk;
     NRF_PWM0->EVENTS_STOPPED=0;
     __DMB();NRF_PWM0->TASKS_SEQSTART[0]=1;
-    while(!NRF_PWM0->EVENTS_STOPPED){}
+    uint32_t started=NRF_RTC2->COUNTER;
+    // Even the longest valid GRBW strip finishes in under 2 ms.
+    while(!NRF_PWM0->EVENTS_STOPPED && age(started)<132){}
+    if(!NRF_PWM0->EVENTS_STOPPED){
+        NRF_PWM0->TASKS_STOP=1;
+        started=NRF_RTC2->COUNTER;
+        while(!NRF_PWM0->EVENTS_STOPPED && age(started)<34){}
+    }
     NRF_PWM0->ENABLE=0;NRF_PWM0->PSEL.OUT[0]=UINT32_MAX;
     uint32_t t=NRF_RTC2->COUNTER;
     while(age(t)<12){} // >300 us continuously low including LF quantization
@@ -126,7 +133,11 @@ void ui_update(bool oled,bool rgb,enum tx_mode mode,unsigned battery)
     static uint32_t retry;
     static bool failed;
     oled=oled && tx_board.sda_pin!=PIN_NONE;rgb=rgb && tx_board.rgb_pin!=PIN_NONE;
-    if(!oled && !rgb){if(powered)ui_sleep();return;}
+    if(!oled && !rgb){
+        if(powered)ui_sleep();
+        else gpio_output(tx_board.extvcc_en_pin,false);
+        return;
+    }
     if(!powered){
         gpio_output(tx_board.extvcc_en_pin,true);power_time=NRF_RTC2->COUNTER;
         powered=true;failed=false;return;
