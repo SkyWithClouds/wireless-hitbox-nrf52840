@@ -107,7 +107,7 @@ static void test_corruption_and_null_guards(void)
         0xA5U, 0x2AU, 0x03U, 0x55U, 0x09U, 0x0AU, 0x05U, 0x00U, 0x00U, 0x00U, 0x00U, 0x4AU
     };
     uint8_t bad[SPI_FRAME_SIZE];
-    hitbox_packet_t pkt;
+    hitbox_packet_t pkt = {0};
 
     assert(!hitbox_packet_encode(NULL, &pkt));
     assert(!hitbox_packet_encode(bad, NULL));
