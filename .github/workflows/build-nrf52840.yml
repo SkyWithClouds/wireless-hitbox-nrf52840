@@ -23,13 +23,15 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: SkyWithClouds/wireless-hitbox-at32f405
-          ref: 2c671d5e74d3336bfbea750af21f7d86ac082ace
+          ref: ece86ecfbe77a85b23ef1d11c1e4ccdfc14eda44
           path: peer
           persist-credentials: false
       - name: Verify protocol and golden-vector parity
         run: |
           cmp common/protocol.h peer/common/protocol.h
           cmp tests/test_protocol.c peer/tests/test_protocol.c
+          cmp common/buttons.h peer/common/buttons.h
+          cmp docs/BUTTONS.md peer/docs/BUTTONS.md
           mkdir evidence
           sha256sum common/protocol.h tests/test_protocol.c > evidence/SHA256SUMS
           git rev-parse HEAD > evidence/source-commit.txt
@@ -50,4 +52,39 @@ jobs:
         with:
           name: nrf52840-protocol-evidence
           path: evidence/
+          if-no-files-found: error
+
+      - uses: actions/checkout@v4
+        with:
+          repository: NordicSemiconductor/nrfx
+          ref: 5822caf07442042310103c391dd91cbcaaaa1beb
+          path: deps/nrfx
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ARM-software/CMSIS_5
+          ref: 5.9.0
+          path: deps/cmsis
+          persist-credentials: false
+
+      - name: Link receiver and verify flash package
+        run: |
+          sudo apt-get install -y --no-install-recommends libnewlib-arm-none-eabi
+          cmake -S receiver -B image -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/arm.cmake"
+          cmake --build image
+          mkdir -p dist
+          cp image/v2_rx_nrf52840_bridge.elf dist/
+          cd dist
+          arm-none-eabi-objcopy -O binary v2_rx_nrf52840_bridge.elf v2_rx_nrf52840_bridge.bin
+          arm-none-eabi-objcopy -O ihex v2_rx_nrf52840_bridge.elf v2_rx_nrf52840_bridge.hex
+          arm-none-eabi-objcopy -I ihex -O binary v2_rx_nrf52840_bridge.hex roundtrip
+          cmp roundtrip v2_rx_nrf52840_bridge.bin && rm roundtrip
+          python3 ../tools/uf2conv.py v2_rx_nrf52840_bridge.bin 0x26000 0xada52840 v2_rx_nrf52840_bridge.uf2
+          python3 ../tools/verify_image.py v2_rx_nrf52840_bridge 0x26000 0xed000 0xada52840
+          sha256sum *.elf *.bin *.hex *.uf2 > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2_rx_nrf52840_bridge
+          path: dist/
           if-no-files-found: error

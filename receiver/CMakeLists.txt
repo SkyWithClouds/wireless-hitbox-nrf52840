@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(rx_bridge C)
+set(mdk ${CMAKE_CURRENT_SOURCE_DIR}/../deps/nrfx/bsp/stable/mdk/nrf52/nrf52840)
+add_executable(v2_rx_nrf52840_bridge.elf bridge.c)
+target_include_directories(v2_rx_nrf52840_bridge.elf PRIVATE ${mdk} ../deps/cmsis/CMSIS/Core/Include ../common)
+target_compile_definitions(v2_rx_nrf52840_bridge.elf PRIVATE ROLE_RX_BRIDGE NRF52840_XXAA)
+target_compile_options(v2_rx_nrf52840_bridge.elf PRIVATE -mcpu=cortex-m4 -mthumb -Os -ffreestanding -Wall -Wextra)
+target_link_options(v2_rx_nrf52840_bridge.elf PRIVATE -mcpu=cortex-m4 -mthumb -nostartfiles -T${CMAKE_CURRENT_SOURCE_DIR}/supermini.ld --specs=nosys.specs)

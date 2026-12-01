@@ -1,0 +1,5 @@
+Double tap SW4 on the SuperMini USB connector. Verify INFO_UF2.TXT identifies nRF52840 and an application layout starting at 0x26000 (Adafruit S140 v6). Copy v2_rx_nrf52840_bridge.uf2. The image has no SoftDevice dependency at runtime.
+
+TX air contract: channel offsets 3/41/79 MHz from 2400 MHz, Nordic proprietary 2 Mbit, 16-bit preamble, logical address 0 (BASE0=0x42485832, PREFIX0=0xC7), little-endian bits, no whitening or length field, fixed 12 bytes, peripheral CRC16 polynomial 0x11021 initial 0xffff covering address and payload. The payload also carries the V2 MAXIM CRC. An event repeats one sequence on all three channels. Survey local Wi-Fi and measure burst reception across dwell boundaries.
+
+Measure P0.13 at reset and after RF activity. With a logic analyser compare RF_IRQ to the first CS falling edge, check exactly 96 clocks in mode 0, then observe IRQ clear. Verify SOF timestamps at 125 us in timer CC1. Exercise short transactions, replay, sequence wrap and sender restart. Check lost-link neutral release on the AT32.
