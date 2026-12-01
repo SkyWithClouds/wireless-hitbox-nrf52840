@@ -139,8 +139,40 @@ static void test_corruption_and_null_guards(void)
     assert(!hitbox_packet_verify(&pkt));
 }
 
+
+static void test_wire_boundaries(void)
+{
+    hitbox_packet_t packet = {.seq_id = 37}, saved;
+    uint8_t frame[SPI_FRAME_SIZE];
+    _Static_assert(_Alignof(hitbox_packet_t) == 1, "packed wire ABI");
+    assert(PROTOCOL_VERSION == HITBOX_PROTOCOL_VERSION);
+    for (size_t n = 0; n <= SPI_FRAME_SIZE + 1; ++n) {
+        if (n == SPI_FRAME_SIZE) continue;
+        assert(!hitbox_packet_encode_sized(frame, n, &packet));
+        assert(!hitbox_packet_decode_sized(&packet, frame, n));
+    }
+    assert(hitbox_packet_encode_sized(frame, sizeof(frame), &packet));
+    assert(hitbox_packet_decode_sized(&packet, frame, sizeof(frame)));
+    saved = packet;
+    for (size_t bit = 0; bit < 8 * sizeof(frame); ++bit) {
+        frame[bit / 8] ^= 1u << (bit % 8);
+        assert(!hitbox_packet_decode_sized(&packet, frame, sizeof(frame)));
+        assert(memcmp(&saved, &packet, sizeof(saved)) == 0);
+        frame[bit / 8] ^= 1u << (bit % 8);
+    }
+    const uint8_t invalid[][2] = {{2, 16}, {3, 101}, {10, 1}};
+    for (size_t i = 0; i < sizeof(invalid)/sizeof(invalid[0]); ++i) {
+        assert(hitbox_packet_encode(frame, &saved));
+        frame[invalid[i][0]] = invalid[i][1];
+        frame[11] = hitbox_crc8_maxim(frame, 11);
+        assert(!hitbox_packet_decode(&packet, frame));
+        assert(memcmp(&saved, &packet, sizeof(saved)) == 0);
+    }
+}
+
 int main(void)
 {
+    test_wire_boundaries();
     test_layout_and_crc_standard();
     test_golden_vectors();
     test_corruption_and_null_guards();

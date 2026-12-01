@@ -10,6 +10,7 @@ extern "C" {
 #endif
 
 #define HITBOX_PROTOCOL_VERSION      1U
+#define PROTOCOL_VERSION             HITBOX_PROTOCOL_VERSION
 #define PACKET_MAGIC_BYTE            0xA5U
 #define SPI_FRAME_SIZE               12U
 
@@ -63,7 +64,7 @@ static inline int8_t hitbox_u8_to_i8(uint8_t v)
 
 static inline bool hitbox_packet_encode(uint8_t out[SPI_FRAME_SIZE], const hitbox_packet_t *pkt)
 {
-    if (out == NULL || pkt == NULL) {
+    if (out == NULL || pkt == NULL || pkt->battery_pct > 100U || (pkt->flags & 0xf0U) || pkt->reserved) {
         return false;
     }
     out[0]  = PACKET_MAGIC_BYTE;
@@ -86,7 +87,7 @@ static inline bool hitbox_packet_decode(hitbox_packet_t *out, const uint8_t raw[
     if (out == NULL || raw == NULL) {
         return false;
     }
-    if (raw[0] != PACKET_MAGIC_BYTE) {
+    if (raw[0] != PACKET_MAGIC_BYTE || raw[3] > 100U || (raw[2] & 0xf0U) || raw[10]) {
         return false;
     }
     if (hitbox_crc8_maxim(raw, SPI_FRAME_SIZE - 1U) != raw[SPI_FRAME_SIZE - 1U]) {
@@ -105,6 +106,18 @@ static inline bool hitbox_packet_decode(hitbox_packet_t *out, const uint8_t raw[
     out->reserved    = raw[10];
     out->crc8        = raw[11];
     return true;
+}
+
+
+/* Use the sized entry points for transfers whose actual length comes from DMA. */
+static inline bool hitbox_packet_decode_sized(hitbox_packet_t *out, const uint8_t *raw, size_t length)
+{
+    return length == SPI_FRAME_SIZE && hitbox_packet_decode(out, raw);
+}
+
+static inline bool hitbox_packet_encode_sized(uint8_t *out, size_t length, const hitbox_packet_t *pkt)
+{
+    return length == SPI_FRAME_SIZE && hitbox_packet_encode(out, pkt);
 }
 
 static inline bool hitbox_packet_verify(const hitbox_packet_t *pkt)
