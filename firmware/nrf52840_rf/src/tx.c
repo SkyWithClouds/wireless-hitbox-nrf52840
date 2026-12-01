@@ -1,9 +1,10 @@
 #include "input.h"
+#include "power.h"
 #include "radio_config.h"
 #include "tx_io.h"
 #include "protocol.h"
 
-enum { QUEUE_SIZE = 32, RTC_MASK = 0xffffff, HEARTBEAT_US = 40000, IDLE_US = 2000000 };
+enum { QUEUE_SIZE = 32, RTC_MASK = 0xffffff, HEARTBEAT_US = 40000 };
 typedef struct { uint32_t buttons; uint8_t flags; } snapshot_t;
 static snapshot_t queue[QUEUE_SIZE];
 static unsigned count, head;
@@ -99,6 +100,28 @@ static void idle_until_input(uint32_t raw, bool expander_ok, unsigned ticks)
     __enable_irq();
 }
 
+static void deep_wait(void)
+{
+    // Stop the periodic source before arming level wake. Pausing the RTC also
+    // keeps the logical clock unambiguous across arbitrarily long sleeps.
+    __disable_irq();
+    NRF_RTC2->INTENCLR=RTC_INTENCLR_COMPARE0_Msk;
+    NRF_RTC2->TASKS_STOP=1;
+    NRF_RTC2->EVENTS_COMPARE[0]=0;
+    NVIC_ClearPendingIRQ(RTC2_IRQn);
+    NRF_GPIOTE->INTENCLR=GPIOTE_INTENCLR_PORT_Msk;
+    NRF_GPIOTE->EVENTS_PORT=0;
+    NVIC_ClearPendingIRQ(GPIOTE_IRQn);
+    board_arm_wakeup(0,true);
+    NRF_GPIOTE->INTENSET=GPIOTE_INTENSET_PORT_Msk;
+    __DSB();
+    if(!board_keys() && !interrupt_low() && !NRF_GPIOTE->EVENTS_PORT)__WFI();
+    NRF_RTC2->TASKS_START=1;
+    NRF_RTC2->CC[0]=(NRF_RTC2->COUNTER+4)&RTC_MASK;
+    NRF_RTC2->INTENSET=RTC_INTENSET_COMPARE0_Msk;
+    __enable_irq();
+}
+
 static void run(void)
 {
     board_init();
@@ -129,12 +152,12 @@ static void run(void)
     hb_keys_t keys = {0};
     expansion_t exp = {.locked=true};
     uint32_t activity=0, sent=0, refreshed=0, measured=0, last_raw=0;
-    bool first=true, exp_ok=false;
+    bool first=true, exp_ok=false, resumed=false;
     snapshot_t prev = {0};
     for (;;) {
         uint32_t now=now_us();
         bool adc = first || now-measured >= 5000000;
-        if (first || adc || (exp_ok && interrupt_low()) || now-refreshed >= HEARTBEAT_US) {
+        if (first || resumed || adc || (exp_ok && interrupt_low()) || now-refreshed >= HEARTBEAT_US) {
             exp_ok = board_expansion(&exp,adc);
             refreshed = now;
             if (adc) measured = now;
@@ -146,7 +169,7 @@ static void run(void)
             .flags=HITBOX_FLAG_SOCD_MODE | (exp.locked ? HITBOX_FLAG_TOURNAMENT_LOCK : 0)};
         if (raw!=last_raw) activity=now;
         last_raw = raw;
-        if (first || item.buttons!=prev.buttons || item.flags!=prev.flags) {
+        if (first || resumed || item.buttons!=prev.buttons || item.flags!=prev.flags) {
             activity=now;
             if (exp.locked && !(prev.flags & HITBOX_FLAG_TOURNAMENT_LOCK)) {
                 // Drop pre-lock snapshots waiting for an RF slot.
@@ -155,7 +178,16 @@ static void run(void)
             enqueue(item);
             prev=item;
         }
-        first=false;
+        first=resumed=false;
+        enum tx_power power=tx_power_state(now,activity,raw!=0,keys.blocked!=0,busy || count);
+        if(power==TX_DEEP){
+            if(crystal){NRF_CLOCK->TASKS_HFCLKSTOP=1;crystal=false;}
+            deep_wait();
+            activity=now_us();
+            measured=activity; // service the waking edge before the next ADC sample
+            resumed=true;
+            continue;
+        }
         if (!busy && count) {
             item=queue[head];
             head=(head+1)%QUEUE_SIZE;
@@ -167,7 +199,7 @@ static void run(void)
             start_burst(item,exp.battery);
             sent=now;
         }
-        bool sleeping = now-activity >= IDLE_US && !keys.blocked;
+        bool sleeping = power==TX_LIGHT;
         if (sleeping && !busy && crystal) {
             NRF_CLOCK->TASKS_HFCLKSTOP = 1;
             crystal=false;

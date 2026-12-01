@@ -17,3 +17,7 @@ add_test(NAME rf_sequence_wrap_replay_resync COMMAND sequence_test)
 add_executable(tx_timing tests/tx_timing.c)
 target_include_directories(tx_timing PRIVATE firmware/nrf52840_rf/src)
 add_test(NAME tx_all_hop_phases_pins_and_battery COMMAND tx_timing)
+
+add_executable(tx_power tests/tx_power.c)
+target_include_directories(tx_power PRIVATE firmware/nrf52840_rf/src)
+add_test(NAME tx_power_deadlines_and_wakeup COMMAND tx_power)
