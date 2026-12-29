@@ -82,6 +82,13 @@ jobs:
           path: deps/cmsis
           persist-credentials: false
 
+      - uses: actions/checkout@v4
+        with:
+          repository: hathach/tinyusb
+          ref: 0.19.0
+          path: deps/tinyusb
+          persist-credentials: false
+
       - name: Build receiver and transmitter
         run: |
           cmake -S receiver -B image -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/arm.cmake"
@@ -126,6 +133,32 @@ jobs:
             sha256sum *.elf *.hex *.bin *.uf2 > SHA256SUMS
             sha256sum -c SHA256SUMS
           )
+      - name: Build 20cm-nrf USB diagnostic firmware
+        run: |
+          cmake -S receiver -B image-20cm-usb-diag -G Ninja -DTX_BOARD=20cm_nrf -DBUILD_USB_DIAG=ON -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/arm.cmake"
+          cmake --build image-20cm-usb-diag --target v2_tx_nrf52840_20cm_usb_diag.elf
+          diag_elf=image-20cm-usb-diag/v2_tx_nrf52840_20cm_usb_diag.elf
+          for sym in ui_update ui_sleep network_load pair_window configure_radio gpio_output hb_clean; do
+            if arm-none-eabi-nm --defined-only "$diag_elf" | awk -v s="$sym" '$2 ~ /^[TtDdRrBb]$/ && $3 == s { hit = 1 } END { exit hit ? 0 : 1 }'; then
+              echo "forbidden symbol linked into diagnostic firmware: $sym" >&2
+              exit 1
+            fi
+          done
+          mkdir -p dist/v2_tx_nrf52840_20cm_usb_diag
+          (
+            cd dist/v2_tx_nrf52840_20cm_usb_diag
+            name=v2_tx_nrf52840_20cm_usb_diag
+            cp "../../image-20cm-usb-diag/$name.elf" "$name.elf"
+            arm-none-eabi-objcopy -O binary "$name.elf" "$name.bin"
+            arm-none-eabi-objcopy -O ihex "$name.elf" "$name.hex"
+            arm-none-eabi-objcopy -I ihex -O binary "$name.hex" roundtrip
+            cmp roundtrip "$name.bin"
+            rm roundtrip
+            python3 ../../tools/uf2conv.py "$name.bin" 0x26000 0xada52840 "$name.uf2"
+            python3 ../../tools/verify_image.py "$name" 0x26000 0xeb000 0xada52840
+            sha256sum *.elf *.hex *.bin *.uf2 > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
       - uses: actions/upload-artifact@v4
         with:
           name: v2_rx_nrf52840_bridge
@@ -141,6 +174,11 @@ jobs:
           name: v2_tx_nrf52840_20cm
           path: dist/v2_tx_nrf52840_20cm/
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2_tx_nrf52840_20cm_usb_diag
+          path: dist/v2_tx_nrf52840_20cm_usb_diag/
+          if-no-files-found: error
 
       - name: Check flash, RAM and static stack budgets
         run: |
@@ -148,10 +186,11 @@ jobs:
             python3 tools/stack_budget.py "image/$target.elf" "image/CMakeFiles/$target.elf.dir" 2048 | tee -a "$GITHUB_STEP_SUMMARY"
           done
           python3 tools/stack_budget.py "image-20cm/v2_tx_nrf52840.elf" "image-20cm/CMakeFiles/v2_tx_nrf52840.elf.dir" 2048 | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 tools/stack_budget.py "image-20cm-usb-diag/v2_tx_nrf52840_20cm_usb_diag.elf" "image-20cm-usb-diag/CMakeFiles/v2_tx_nrf52840_20cm_usb_diag.elf.dir" 4096 | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
       - name: Verify release manifest for every target
         run: |
-          python3 tools/release_assets.py dist/v2_rx_nrf52840_bridge dist/v2_tx_nrf52840 dist/v2_tx_nrf52840_20cm
+          python3 tools/release_assets.py dist/v2_rx_nrf52840_bridge dist/v2_tx_nrf52840 dist/v2_tx_nrf52840_20cm dist/v2_tx_nrf52840_20cm_usb_diag
           (cd release-assets && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:

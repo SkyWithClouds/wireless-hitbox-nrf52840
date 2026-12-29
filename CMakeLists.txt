@@ -35,3 +35,7 @@ foreach(profile IN ITEMS promicro minimal 20cm_nrf)
   target_compile_definitions(board_${profile} PRIVATE TEST_${profile})
   add_test(NAME tx_board_${profile}_validation_and_layers COMMAND board_${profile})
 endforeach()
+
+add_executable(usb_diag_test tests/usb_diag_test.c ${tx_sources}/config.c)
+target_include_directories(usb_diag_test PRIVATE ${tx_sources} boards/20cm_nrf)
+add_test(NAME usb_diag_report_and_descriptor COMMAND usb_diag_test)
