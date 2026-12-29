@@ -168,6 +168,15 @@ jobs:
           if-no-files-found: error
       - name: Package offline configurator
         run: node tools/package_web.mjs "$PWD/dist/web-configurator"
+      - name: Validate standalone HTML without a network connection
+        run: |
+          npm install --ignore-scripts --no-save --no-package-lock playwright-core@1.51.1
+          CHROME_BIN="$(command -v google-chrome)" node tests/browser.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: configurator-screenshots
+          path: evidence/*.png
+          if-no-files-found: error
       - name: Create offline configurator archive
         run: (cd dist && zip -q -r web-configurator-offline.zip web-configurator)
       - uses: actions/upload-artifact@v4

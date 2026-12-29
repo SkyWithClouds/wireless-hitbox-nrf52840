@@ -1,0 +1,34 @@
+import {chromium} from 'playwright-core';
+import {pathToFileURL} from 'node:url';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {inspectUF2} from '../web/uf2_pack.mjs';
+const browser=await chromium.launch({executablePath:process.env.CHROME_BIN});
+try{
+ const page=await browser.newPage({viewport:{width:1440,height:960},offline:true});
+ const errors=[];
+ page.on('pageerror',e=>{errors.push(e);console.error(e);});
+ page.on('console',msg=>{if(msg.type()==='error')console.error(msg.text());});
+ await page.goto(pathToFileURL('dist/web-configurator/hitbox-configurator-offline.html').href);
+ page.setDefaultTimeout(5000);
+ await page.waitForSelector('.key');
+ assert.equal(await page.locator('.key').count(),19);
+ await page.screenshot({path:'evidence/20cm.png',fullPage:true});
+ await page.locator('[data-slot="18"]').click();
+ assert.equal(await page.inputValue('[data-key=action]'),'F1');
+ await page.selectOption('[data-key=gpio]','P1.11');
+ assert.match(await page.innerText('#errors'),/冲突/);
+ await page.click('[data-preset="promicro_17key.json"]');
+ assert.equal(await page.locator('.key').count(),17);
+ await page.click('[data-tab=hardware]');
+ assert.equal(await page.inputValue('[data-hw=rgb_count]'),'4');
+ await page.click('[data-tab=device]');
+ const [download]=await Promise.all([page.waitForEvent('download'),page.click('#download-uf2')]);
+ const raw=await readFile(await download.path());
+ assert.equal(inspectUF2(raw).at(-1).address,0xeaf00);
+ await page.setViewportSize({width:390,height:844});
+ await page.screenshot({path:'evidence/mobile.png',fullPage:true});
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ assert.deepEqual(errors,[]);
+ console.log('Offline Chromium: 19/17 keys, conflict, mobile and bundled UF2 export passed');
+}finally{await browser.close();}

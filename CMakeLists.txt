@@ -51,3 +51,8 @@ add_executable(journal_test tests/journal.c
 target_compile_definitions(journal_test PRIVATE HOST_JOURNAL TX_UNIVERSAL)
 target_include_directories(journal_test PRIVATE firmware/nrf52840_rf/src)
 add_test(NAME journal_cut_at_every_flash_word COMMAND journal_test)
+
+foreach(profile IN ITEMS promicro 20cm_nrf)
+  add_executable(vector_${profile} tests/profile_vector.c ${tx_sources}/config.c ${tx_sources}/universal_cfg.c)
+  target_include_directories(vector_${profile} PRIVATE ${tx_sources} boards/${profile})
+endforeach()

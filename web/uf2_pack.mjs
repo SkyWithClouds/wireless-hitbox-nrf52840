@@ -28,6 +28,10 @@ export function packUF2(segments) {
   return output;
 }
 export function completeUF2(app,hw,layout) {
+  if(!(app instanceof Uint8Array)||app.length<8)throw Error('BIN 文件为空或被截断');
+  const v=new DataView(app.buffer,app.byteOffset,app.byteLength);
+  const sp=v.getUint32(0,true),reset=v.getUint32(4,true);
+  if(sp<=0x20000000||sp>0x20040000||(sp&7)||!(reset&1)||reset-1<0x26000||reset-1>=0x26000+app.length) throw Error('BIN 启动向量不属于目标应用区');
   if(app.length>0xc3000) throw new Error('应用超出 0xE9000 配置页边界');
   return packUF2([{address:0x26000,data:app},{address:0xe9000,data:makePage(hw,layout,1)},{address:0xea000,data:new Uint8Array(4096).fill(0xff)}]);
 }

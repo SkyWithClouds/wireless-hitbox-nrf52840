@@ -52,3 +52,80 @@ test('duplicate GPIO and illegal AIN assignments are rejected with field paths',
   const q=structuredClone(profiles[1]); q.hardware.selector.mode_ain_pin='P0.06';
   assert.ok(validateProfile(q).some(e=>e.path==='hardware.selector.mode_ain_pin'));
 });
+
+import {decodeProfile} from '../web/schema.mjs';
+import {HitboxHID} from '../web/webhid.mjs';
+import {execFileSync} from 'node:child_process';
+import {writeFile} from 'node:fs/promises';
+for(const [i,name] of ['20cm_nrf','promicro'].entries()){
+ test(name+' compiled pinout, JSON, binary readback and full UF2',async()=>{
+   const profile=profiles[i],hw=encodeHardware(profile),layout=layoutMetadata(profile);
+   const file=resolve(root,'build',name);
+   await writeFile(file+'.json',layout);
+   execFileSync(resolve(root,'build','vector_'+name),[file+'.json',file+'.bin']);
+   const page=makePage(hw,layout);
+   assert.deepEqual(page,new Uint8Array(await readFile(file+'.bin')));
+   const decoded=decodeProfile(page.slice(32,288+layout.length));
+   assert.deepEqual(validateProfile(decoded),[]);
+   assert.deepEqual(encodeHardware(decoded),hw);
+   assert.deepEqual(layoutMetadata(decoded),layout);
+   const app=new Uint8Array(513);app.set([0,0,4,32,1,96,2,0]);
+   const bytes=completeUF2(app,hw,layout),v=new DataView(bytes.buffer);
+   for(let b=0;b<35;b++){
+     const offset=b*512;
+     const address=b<3?0x26000+b*256:0xe9000+(b-3)*256;
+     assert.deepEqual(Array.from({length:8},(_,k)=>v.getUint32(offset+4*k,true)),
+       [0xa324655,0x9e5d5157,0x2000,address,256,b,35,0xada52840]);
+     assert.equal(v.getUint32(offset+508,true),0xab16f30);
+     const expected=new Uint8Array(256).fill(255);
+     if(b<3)expected.set(app.slice(b*256,b*256+256));
+     else if(b<19)expected.set(page.slice((b-3)*256,(b-2)*256));
+     assert.deepEqual(bytes.slice(offset+32,offset+288),expected);
+   }
+ });
+}
+test('profile safety, geometry, Unicode limit and unassigned switches',()=>{
+ for(const change of [
+   p=>p.keys[0].gpio='P0.32',p=>p.keys[0].gpio='P0.18',p=>p.keys[0].gpio='P0.00',
+   p=>p.keys[0].action='DOWN',p=>delete p.keys[0].d,p=>p.hardware.oled.enabled=true,
+   p=>p.hardware.defaults.socd='last_win',p=>p.hardware.defaults.debounce_ms=0,
+   p=>p.hardware.rgb.max_ma=121,p=>p.meta.extra='中'.repeat(1200),
+   p=>p.hardware.battery={mode:'external_ain',pin:'P0.07'},
+   p=>p.hardware.selector.mode='gpio',p=>p.keys={},p=>p.hardware=null
+ ]){
+   const p=structuredClone(profiles[0]);change(p);
+   assert.ok(validateProfile(p).length);assert.throws(()=>encodeHardware(p));
+ }
+ const p=structuredClone(profiles[0]);p.keys[0].gpio=null;
+ const data=Uint8Array.of(...encodeHardware(p),...layoutMetadata(p));
+ assert.equal(decodeProfile(data).keys[0].gpio,null);
+ assert.ok(validateProfile(p,1n<<47n).length);
+ assert.throws(()=>completeUF2(new Uint8Array(8),encodeHardware(p),layoutMetadata(p)));
+ assert.equal(makePage(encodeHardware(p),new Uint8Array(3808)).length,4096);
+ assert.throws(()=>makePage(encodeHardware(p),new Uint8Array(3809)));
+});
+test('WebHID host validates sequence, report ID, lengths, generation and changed layout size',async()=>{
+ const host=new HitboxHID();
+ let staged,expected,active,corrupt=false;
+ host.device={opened:true,async sendReport(id,b){
+   assert.equal(id,0);assert.equal(b.length,64);
+   const v=new DataView(b.buffer);
+   const p=b.slice(6,6+v.getUint16(4,true)),result=new Uint8Array(64),r=new DataView(result.buffer);
+   result.set([b[0]|128,b[1]]);
+   switch(b[0]){
+   case 1: result[4]=33;result[9]=1;result[11]=1;result[12]=9;result[17]=1;r.setUint16(18,active.length-256,true);result[21]=16;break;
+   case 2:result[4]=p[2];result.set(active.slice(v.getUint16(6,true),v.getUint16(6,true)+p[2]),6);break;
+   case 3:
+    if(p[0]===0){staged=new Uint8Array(v.getUint16(7,true));expected=v.getUint32(9,true);}
+    if(p[0]===1){assert.equal(p.length,p[3]+4);staged.set(p.slice(4),v.getUint16(7,true));}
+    if(p[0]===2){assert.equal(crc32(staged),expected);active=staged;if(corrupt)active[42]^=1;result[4]=4;result[6]=9;}
+    break;
+   default:throw Error('unexpected');
+   }
+   result[1]^=1;host.input({reportId:0,data:r});result[1]^=1;
+   host.input({reportId:0,data:r});
+ }};
+ host.seq=255;
+ for(const p of profiles)await host.writeConfig(Uint8Array.of(...encodeHardware(p),...layoutMetadata(p)));
+ corrupt=true;await assert.rejects(host.writeConfig(new Uint8Array(4064)),/回读/);
+});
