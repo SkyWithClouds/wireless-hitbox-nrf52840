@@ -15,7 +15,7 @@ const presets={};
 for(const name of ['20cm_nrf.json','promicro_17key.json'])presets[name]=JSON.parse(await readFile(resolve(root,'profiles',name),'utf8'));
 const modules=['schema.mjs','uf2_pack.mjs','svg_view.mjs','webhid.mjs','app.mjs'];
 const pieces=[];
-for(const name of modules){let source=await readFile(resolve(root,'web',name),'utf8');source=source.replace(/^import .*;\s*$/gm,'').replace(/^export /gm,'');pieces.push(source);}
+for(const name of modules){let source=await readFile(resolve(root,'web',name),'utf8');source=source.replace(/^import .*;\s*$/gm,'').replace(/^export \{[^}]*\};/gm,'').replace(/^export /gm,'');pieces.push(source);}
 const template=await readFile(resolve(root,'web/index.html'),'utf8');
 const css=await readFile(resolve(root,'web/style.css'),'utf8');
 const html=template.replace('<link rel="stylesheet" href="style.css">',`<style>${css}</style>`)

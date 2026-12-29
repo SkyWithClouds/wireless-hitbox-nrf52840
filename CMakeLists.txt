@@ -42,3 +42,12 @@ add_executable(universal_cfg_test tests/universal_cfg.c
 target_include_directories(universal_cfg_test PRIVATE firmware/nrf52840_rf/src boards/minimal)
 add_test(NAME universal_config_crc_journal_validation
   COMMAND universal_cfg_test ${CMAKE_BINARY_DIR}/universal-cfg-vector.bin)
+
+target_compile_definitions(universal_cfg_test PRIVATE TX_UNIVERSAL)
+add_executable(journal_test tests/journal.c
+    firmware/nrf52840_rf/src/universal_cfg.c
+    firmware/nrf52840_rf/src/config.c
+    firmware/nrf52840_rf/src/universal_cfg_runtime.c)
+target_compile_definitions(journal_test PRIVATE HOST_JOURNAL TX_UNIVERSAL)
+target_include_directories(journal_test PRIVATE firmware/nrf52840_rf/src)
+add_test(NAME journal_cut_at_every_flash_word COMMAND journal_test)
