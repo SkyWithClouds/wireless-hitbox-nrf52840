@@ -1,0 +1,78 @@
+{
+  "schema": "hitbox-profile/v1",
+  "meta": {
+    "name": "ProMicro 17-key (Tianren Ref)",
+    "version": "1.0",
+    "mcu": "nrf52840_supermini",
+    "notes": "Matches boards/promicro/board_config.h and TX_PINOUT_AND_HARDWARE_SPEC.md (y_down = 201 - y)"
+  },
+  "hardware": {
+    "lf_xtal": true,
+    "pull": "internal_pullup",
+    "battery": {
+      "mode": "internal_vddh",
+      "pin": null
+    },
+    "selector": {
+      "mode": "analog",
+      "mode_ain_pin": "P0.31",
+      "lock_pin": null,
+      "special_pin": null,
+      "normal_max_mv": 200,
+      "special_min_mv": 300,
+      "special_max_mv": 1150,
+      "lock_min_mv": 1350,
+      "valid_max_mv": 3100
+    },
+    "oled": {
+      "enabled": true,
+      "sda": "P1.02",
+      "scl": "P1.07",
+      "panel": "ssd1306",
+      "addr": "0x3c"
+    },
+    "rgb": {
+      "enabled": true,
+      "pin": "P1.01",
+      "count": 4,
+      "order": "grb",
+      "max_ma": 120
+    },
+    "extvcc_en": "P0.13",
+    "defaults": {
+      "socd": "neutral",
+      "debounce_ms": 5,
+      "deep_sleep_min": 5
+    }
+  },
+  "layout": {
+    "units": "mm",
+    "origin": "top-left",
+    "board": {
+      "width": 301.0,
+      "height": 201.0,
+      "corner_radius": 6.0
+    },
+    "cutouts": [],
+    "oled_box": { "x": 135.0, "y": 14.0, "w": 31.0, "h": 16.0 }
+  },
+  "keys": [
+    { "id": "K01", "label": "U",  "gpio": "P0.06", "action": "UP",    "x": 149.58, "y": 140.06, "shape": "circle", "d": 30.0 },
+    { "id": "K02", "label": "D",  "gpio": "P0.08", "action": "DOWN",  "x": 103.10, "y": 66.82,  "shape": "circle", "d": 25.8 },
+    { "id": "K03", "label": "L",  "gpio": "P0.17", "action": "LEFT",  "x": 68.99,  "y": 66.78,  "shape": "circle", "d": 25.8 },
+    { "id": "K04", "label": "R",  "gpio": "P0.20", "action": "RIGHT", "x": 132.45, "y": 83.92,  "shape": "circle", "d": 25.8 },
+    { "id": "K05", "label": "LP", "gpio": "P0.22", "action": "A1",    "layer": "OPTIONS",     "x": 163.23, "y": 69.08,  "shape": "circle", "d": 25.8 },
+    { "id": "K06", "label": "MP", "gpio": "P0.24", "action": "A2",    "layer": "SHARE",       "x": 192.36, "y": 51.65,  "shape": "circle", "d": 25.8 },
+    { "id": "K07", "label": "HP", "gpio": "P1.00", "action": "A3",    "layer": "HOME",        "x": 226.78, "y": 51.63,  "shape": "circle", "d": 25.8 },
+    { "id": "K08", "label": "L1", "gpio": "P0.11", "action": "A4",    "layer": "TOUCHPAD",    "x": 258.93, "y": 52.90,  "shape": "circle", "d": 25.8 },
+    { "id": "K09", "label": "LK", "gpio": "P1.04", "action": "A5",    "layer": "CAPTURE",     "x": 161.10, "y": 103.11, "shape": "circle", "d": 25.8 },
+    { "id": "K10", "label": "MK", "gpio": "P1.06", "action": "A6",    "layer": "PAIR",        "x": 193.16, "y": 85.34,  "shape": "circle", "d": 25.8 },
+    { "id": "K11", "label": "HK", "gpio": "P0.09", "action": "A7",    "layer": "RGB_TOGGLE",  "x": 226.31, "y": 85.42,  "shape": "circle", "d": 25.8 },
+    { "id": "K12", "label": "L2", "gpio": "P0.10", "action": "A8",    "layer": "OLED_TOGGLE", "x": 258.99, "y": 86.67,  "shape": "circle", "d": 25.8 },
+    { "id": "K13", "label": "P1", "gpio": "P1.11", "action": "A9",    "x": 110.10, "y": 41.25,  "shape": "circle", "d": 21.5 },
+    { "id": "K14", "label": "P2", "gpio": "P1.13", "action": "A10",   "x": 157.56, "y": 43.60,  "shape": "circle", "d": 21.5 },
+    { "id": "K15", "label": "P3", "gpio": "P1.15", "action": "A11",   "x": 122.66, "y": 129.20, "shape": "circle", "d": 21.5 },
+    { "id": "K16", "label": "P4", "gpio": "P0.02", "action": "A12",   "x": 190.09, "y": 116.59, "shape": "circle", "d": 21.5 },
+    { "id": "K17", "label": "P5", "gpio": "P0.29", "action": "A13",   "x": 226.31, "y": 117.00, "shape": "circle", "d": 21.5 }
+  ]
+}
