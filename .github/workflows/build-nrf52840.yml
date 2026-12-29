@@ -170,6 +170,8 @@ jobs:
         run: node tools/package_web.mjs "$PWD/dist/web-configurator"
       - name: Validate standalone HTML without a network connection
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-cjk
           npm install --ignore-scripts --no-save --no-package-lock playwright-core@1.51.1
           CHROME_BIN="$(command -v google-chrome)" node tests/browser.mjs
       - uses: actions/upload-artifact@v4
@@ -240,3 +242,13 @@ jobs:
           fi
           gh release upload "$TAG" ./* --clobber
           gh release edit "$TAG" --draft=false
+
+  pages:
+    needs: protocol
+    if: github.ref == 'refs/heads/feat/universal-webhid-config' && github.event_name != 'pull_request' && vars.PUBLISH_CONFIGURATOR == 'true'
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages-configurator.yml

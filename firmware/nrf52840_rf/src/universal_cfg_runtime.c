@@ -96,6 +96,7 @@ bool universal_cfg_read(uint16_t offset, uint8_t *out, uint16_t length)
 
 bool universal_cfg_write_begin(uint16_t length, uint32_t crc)
 {
+    write_open=false;
     if (length < CONFIG_HW_LEN || length > CONFIG_HW_LEN + CONFIG_LAYOUT_MAX) return false;
     memset(staging, 0, sizeof(staging));
     memset(staging_seen, 0, sizeof(staging_seen));
@@ -115,6 +116,16 @@ bool universal_cfg_write_chunk(uint16_t offset, const uint8_t *data, uint8_t len
     return true;
 }
 
+static bool verified_words(volatile uint32_t *dst,unsigned start,unsigned end)
+{
+    for(unsigned i=start;i<end;i++){
+        uint32_t word;
+        memcpy(&word,(uint8_t *)&pending+4*i,4);
+        if(!program(dst+i,word)||dst[i]!=word)return false;
+    }
+    return true;
+}
+
 static bool store(volatile uint32_t *dst)
 {
     if(!erase_page(dst))return false;
@@ -122,14 +133,8 @@ static bool store(volatile uint32_t *dst)
     mode(NVMC_CONFIG_WEN_Wen);
 #endif
     unsigned end=(32+CONFIG_HW_LEN+pending.header.layout_len+3)/4;
-    bool ok=true;
-    // Program and verify payload, header, then the commit word.
-    for(unsigned step=0;step<end;step++){
-        unsigned i=step<end-8?step+8:(step+9-end)%8;
-        uint32_t word;
-        memcpy(&word,(uint8_t *)&pending+4*i,4);
-        if(!program(dst+i,word) || dst[i]!=word){ok=false;break;}
-    }
+    // The final word makes a fully verified payload and header visible.
+    bool ok=verified_words(dst,8,end) && verified_words(dst,1,8) && verified_words(dst,0,1);
 #ifndef HOST_JOURNAL
     mode(NVMC_CONFIG_WEN_Ren);
 #endif
@@ -157,7 +162,6 @@ uint8_t universal_cfg_write_commit(uint32_t *generation)
     if (!universal_config_validate(&pages[dst_index], sizeof(pages[dst_index]), reset_mask(), NULL, 0)) return 4;
     active_page = (int)dst_index;
     active_valid = true;
-    write_open = false;
     apply_pending = true;
     if (generation) *generation = next;
     return 0;

@@ -31,33 +31,12 @@ static bool persist(uint32_t id)
     slot_t records[2];
     int active=read_journal(records);
     network_t desired=network_for(id);
-    if(active>=0 && !memcmp(&records[active].net,&desired,sizeof(desired)))return true;
-    slot_t record=make_slot(desired,active<0?1:records[active].generation+1);
-    volatile uint32_t *dst=pages[active==0?1:0];
-    uint32_t words[sizeof(record)/4];
-    memcpy(words,&record,sizeof(words));
-    NRF_NVMC->CONFIG=NVMC_CONFIG_WEN_Een;
-    while(!NRF_NVMC->READY){}
-    NRF_NVMC->ERASEPAGE=(uintptr_t)dst;
-    while(!NRF_NVMC->READY){}
-    NRF_NVMC->CONFIG=NVMC_CONFIG_WEN_Wen;
-    while(!NRF_NVMC->READY){}
-    for(unsigned i=1;i<sizeof(words)/4;i++){
-        dst[i]=words[i];while(!NRF_NVMC->READY){}
-    }
-    dst[0]=words[0];while(!NRF_NVMC->READY){} // commit marker last
-    NRF_NVMC->CONFIG=NVMC_CONFIG_WEN_Ren;
-    while(!NRF_NVMC->READY){}
-    __DSB();
-    network_load();
-    return !memcmp(&game_network,&desired,sizeof(desired));
-}
-
 #else
 static bool persist_network(network_t desired)
 {
     slot_t records[2];
     int active=read_journal(records);
+#endif
     if(active>=0 && !memcmp(&records[active].net,&desired,sizeof(desired)))return true;
     slot_t record=make_slot(desired,active<0?1:records[active].generation+1);
     volatile uint32_t *dst=pages[active==0?1:0];
@@ -80,6 +59,7 @@ static bool persist_network(network_t desired)
     return !memcmp(&game_network,&desired,sizeof(desired));
 }
 
+#ifdef TX_UNIVERSAL
 bool network_configure(network_t net)
 {
     const uint8_t *ch=net.channel;

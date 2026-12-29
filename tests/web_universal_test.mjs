@@ -129,3 +129,39 @@ test('WebHID host validates sequence, report ID, lengths, generation and changed
  for(const p of profiles)await host.writeConfig(Uint8Array.of(...encodeHardware(p),...layoutMetadata(p)));
  corrupt=true;await assert.rejects(host.writeConfig(new Uint8Array(4064)),/回读/);
 });
+
+import {spawn} from 'node:child_process';
+test('production JS host against compiled C HID commands 01 through 07',async()=>{
+ const child=spawn(resolve(root,'build/journal_test'),['--hid']);
+ const host=new HitboxHID();
+ child.stdout.on('data',buffer=>{
+   assert.equal(buffer.length,64);
+   host.input({reportId:0,data:new DataView(buffer.buffer,buffer.byteOffset,64)});
+ });
+ host.device={opened:true,async sendReport(id,b){assert.equal(id,0);child.stdin.write(b);}};
+ try{
+   assert.equal((await host.refresh())[5],0);
+   await assert.rejects(host.readConfig(),/尚未配置/);
+   await assert.rejects(host.command(3,Uint8Array.of(2),4),/设备忙/);
+   await assert.rejects(host.command(5,Uint8Array.of(0,0,0,0)),/长度/);
+   await assert.rejects(host.command(6,Uint8Array.of(1)),/长度/);
+   await assert.rejects(host.command(8),/未知命令/);
+   const monitor=await host.monitor(true);
+   assert.equal(monitor[2],4);assert.equal(monitor[11],87);
+   await host.monitor(false);
+   for(const p of profiles){
+     const data=Uint8Array.of(...encodeHardware(p),...layoutMetadata(p));
+     await host.writeConfig(data);
+     assert.deepEqual(await host.readConfig(),data);
+     const invalid=data.slice();invalid[0]=invalid[1];
+     await assert.rejects(host.writeConfig(invalid),/硬件/);
+     assert.deepEqual(await host.readConfig(),data);
+   }
+   const network=await host.radioWrite('12345678','9a',[4,42,72]);
+   assert.deepEqual([...network.slice(0,8)],[120,86,52,18,154,4,42,72]);
+   const auto=await host.radioWrite('12345679');
+   await host.erase();
+   assert.deepEqual(await host.radioRead(),auto);
+   await host.rebootUF2();
+ }finally{child.stdin.end();child.kill();}
+});

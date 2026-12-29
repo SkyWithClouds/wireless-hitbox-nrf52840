@@ -2,6 +2,14 @@
 #include <assert.h>
 #include <string.h>
 #include <stdio.h>
+#include "usb_config_hid.h"
+#include "network.h"
+
+network_t game_network;
+static uint32_t generation;
+bool network_configure(network_t net){game_network=net;generation++;return true;}
+uint32_t network_generation(void){return generation;}
+
 
 uint32_t __config_a[1024],__config_b[1024];
 static int budget;
@@ -28,8 +36,21 @@ static uint8_t commit(unsigned len,uint32_t crc)
     }
     return universal_cfg_write_commit(NULL);
 }
-int main(void)
+int main(int argc,char **argv)
 {
+    if(argc==2 && !strcmp(argv[1],"--hid")){
+        static uint8_t frame[64];
+        monitor_t live={.reset=1ull<<18,.keys=1<<18,.p0=0xffffffff,.p1=65535,.battery=87};
+        budget=100000;
+        game_network=network_default;
+        assert(!universal_cfg_load());
+        while(fread(frame,1,64,stdin)==64){
+            hid_request(frame,64,&live);
+            if(universal_cfg_take_apply_pending())universal_cfg_load();
+            assert(fwrite(response,1,64,stdout)==64 && fflush(stdout)==0);
+        }
+        return 0;
+    }
     static universal_config_t a;
     universal_hw_cfg_t h={.pull=1,.normal_mask=1,.debounce_ms=5,.rgb_pixel_bytes=3,
         .sda_pin=-1,.scl_pin=-1,.rgb_pin=-1,.extvcc_en_pin=-1,.mode_ain_pin=-1,

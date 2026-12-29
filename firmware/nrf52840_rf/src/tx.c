@@ -120,7 +120,11 @@ static void deep_wait(unsigned switches)
     board_arm_wakeup(0,switches);
     NRF_GPIOTE->INTENSET=GPIOTE_INTENSET_PORT_Msk;
     __DSB();
-    if(!board_keys() && board_switches()==switches && !NRF_GPIOTE->EVENTS_PORT)__WFI();
+    if(!board_keys() && board_switches()==switches && !NRF_GPIOTE->EVENTS_PORT
+#ifdef TX_UNIVERSAL
+       && !universal_usb_requested
+#endif
+    )__WFI();
     NRF_RTC2->TASKS_START=1;
     NRF_RTC2->CC[0]=(NRF_RTC2->COUNTER+4)&RTC_MASK;
     NRF_RTC2->INTENSET=RTC_INTENSET_COMPARE0_Msk;

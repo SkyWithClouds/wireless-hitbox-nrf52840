@@ -44,7 +44,7 @@ add_test(NAME universal_config_crc_journal_validation
   COMMAND universal_cfg_test ${CMAKE_BINARY_DIR}/universal-cfg-vector.bin)
 
 target_compile_definitions(universal_cfg_test PRIVATE TX_UNIVERSAL)
-add_executable(journal_test tests/journal.c
+add_executable(journal_test tests/journal.c firmware/nrf52840_rf/src/usb_config_hid.c
     firmware/nrf52840_rf/src/universal_cfg.c
     firmware/nrf52840_rf/src/config.c
     firmware/nrf52840_rf/src/universal_cfg_runtime.c)

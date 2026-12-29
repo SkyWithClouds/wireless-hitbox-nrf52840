@@ -1,0 +1,44 @@
+name: Deploy universal configurator
+
+on:
+  workflow_call:
+
+permissions:
+  actions: read
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/feat/universal-webhid-config' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Download verified configurator artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-configurator
+          path: site
+      - name: Confirm site inputs
+        run: |
+          test -s site/index.html
+          test -s site/v2_tx_nrf52840_universal.bin
+          test -s site/schemas/hitbox-profile-v1.schema.json
+          test -s site/profiles/20cm_nrf.json
+          test -s site/profiles/promicro_17key.json
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+      - name: Upload Pages content
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - name: Deploy Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

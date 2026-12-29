@@ -26,8 +26,8 @@ function drawEditor(){
   });
 }
 function validate(){const errors=validateProfile(profile,pselResetMask);const box=$('#validation-state'),list=$('#errors');box.textContent=errors.length?`⚠ ${errors.length} 项需要修正`:'✓ 配置有效';box.classList.toggle('invalid',errors.length>0);list.textContent=errors.length?errors.map(e=>`${e.path}　${e.message}`).join('　·　'):'GPIO 唯一性、AIN 能力、外设组合和档位阈值均通过检查。';return errors;}
-function load(value){const errors=validateProfile(value);if(errors.length)throw Error(errors.map(e=>e.path+' '+e.message).join('\n'));
-profile=value;selected=-1;capturing=false;$('#error').textContent='';render();notify(`已载入 ${profile.meta.name}`);}
+function load(value,quiet=false){const errors=validateProfile(value);if(errors.length)throw Error(errors.map(e=>e.path+' '+e.message).join('\n'));
+profile=value;selected=-1;capturing=false;$('#error').textContent='';render();if(!quiet)notify(`已载入 ${profile.meta.name}`);}
 async function fetchPreset(name){if(globalThis.__hitboxPresets?.[name])return clone(globalThis.__hitboxPresets[name]);for(const path of [`./profiles/${name}`,`../profiles/${name}`]){const response=await fetch(path);if(response.ok)return response.json();}throw Error('预设文件不可用');}
 async function openImport(file){try{const parsed=JSON.parse(await file.text()),errors=validateProfile(parsed);if(errors.length)throw Error(errors.map(e=>`${e.path}: ${e.message}`).join('\n'));load(parsed);}catch(e){$('#error').textContent=e.message;notify('导入失败，请查看下方字段提示');}}
 function saveBlob(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1200);}
@@ -154,4 +154,4 @@ $('#bin-file').onchange=async e=>{if(e.target.files[0])bundledBin=new Uint8Array
 $('#download-uf2').onclick=async()=>{try{if(validate().length)throw Error('配置校验未通过');const {hw,layout}=configBytes();let app=bundledBin;if(!app){const r=await fetch('./v2_tx_nrf52840_universal.bin');if(!r.ok)throw Error('未找到内置 BIN，请选择 Universal TX BIN 文件');app=new Uint8Array(await r.arrayBuffer());}const bytes=completeUF2(app,hw,layout);saveBlob(new Blob([bytes],{type:'application/octet-stream'}),`${profile.meta.name.replace(/[^\p{L}\p{N}-]+/gu,'_')}_configured.uf2`);notify('完整离线 UF2 已生成');}catch(e){notify(e.message);}};
 $('#prompt').onclick=async()=>{const prompt=`请将以下 PCB 资料转换为可导入 Universal nRF52840 Hitbox Configurator 的 hitbox-profile/v1 JSON。坐标以板左上角为原点，单位毫米，+X 向右、+Y 向下。不要猜测未知 GPIO 或元件位置，未知项设为 null 并在 notes 说明。按键 action 只能使用 UP/DOWN/LEFT/RIGHT、A1..A14、F1..F5。GPIO 使用 P0.00..P0.31 或 P1.00..P1.15。请检查引脚冲突、AIN 能力、P0.00/P0.01 晶振占用、P0.13 电源使能安全、OLED/RGB/选择器一致性。输出完整 JSON，不要 Markdown 围栏。Schema 文件为 schemas/hitbox-profile-v1.schema.json。\n\n请粘贴 PCB 布局坐标、引脚表或 KiCad/LCEDA 导出资料：`;const full=prompt+'\\n使用以下完整对象作为字段结构参考，不得直接沿用示例接线。'+JSON.stringify(profile);
 try{await navigator.clipboard.writeText(full);}catch{window.prompt('复制以下提示词',full);return;}notify('AI 转换提示词已复制');};
-try{load(await fetchPreset('20cm_nrf.json'));}catch(e){$('#error').textContent=e.message;}
+try{load(await fetchPreset('20cm_nrf.json'),true);}catch(e){$('#error').textContent=e.message;}
