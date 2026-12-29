@@ -25,6 +25,10 @@ typedef struct {
     uint32_t normal_mask;
     enum binding layer[KEY_COUNT]; // one action per physical input
 } tx_board_t;
+#ifdef TX_UNIVERSAL
+extern tx_board_t tx_board;
+#else
 extern const tx_board_t tx_board;
+#endif
 bool board_valid(const tx_board_t *b,uint64_t *pins);
 int ain_index(int pin);

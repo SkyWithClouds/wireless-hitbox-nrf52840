@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#10151d"><title>Universal Hitbox Configurator</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./"><span class="brand-mark">H</span><span>HITBOX<span class="brand-sub">UNIVERSAL CONFIGURATOR</span></span></a>
+    <div class="device-state"><i id="status-dot"></i><span id="status-text">设备未连接</span></div>
+    <button class="primary" id="connect">连接设备</button>
+  </header>
+  <main>
+    <section class="hero"><div><p class="eyebrow">硬件配置工作台 <span>V1 · 离线可用</span></p><h1>配置你的无线 Hitbox</h1><p class="sub">按真实毫米尺寸编辑 PCB 布局、引脚和功能。配置数据保存在设备 Flash 中。</p></div><div class="hero-actions"><button id="import">导入 JSON</button><button id="export">导出配置</button><input hidden id="file" type="file" accept=".json,application/json"></div></section>
+    <div class="preset-row"><span>快速载入预设</span><button data-preset="20cm_nrf.json">20cm nRF <b>19 键 · 200 × 100 mm</b></button><button data-preset="promicro_17key.json">ProMicro 17 <b>17 键 · Tianren</b></button><span class="spacer"></span><label class="switch"><input id="dark" type="checkbox" checked><span></span>深色主题</label></div>
+    <div class="workspace">
+      <section class="panel board-panel"><div class="panel-head"><div><span class="eyebrow">BOARD LAYOUT</span><h2 id="board-title">板卡布局</h2></div><div class="measure" id="measure">—</div></div><div class="canvas-wrap"><svg id="board" xmlns="http://www.w3.org/2000/svg"></svg></div><div class="legend"><span><i class="legend-key"></i>普通按键</span><span><i class="legend-key active"></i>按下状态</span><span class="hint">选择按键后可编辑属性。坐标原点位于左上角，单位 mm。</span></div></section>
+      <aside class="panel editor"><div class="panel-head"><div><span class="eyebrow">PROPERTIES</span><h2>配置属性</h2></div><span class="tag" id="key-count">0 KEYS</span></div>
+        <div class="tabs"><button class="tab active" data-tab="key">按键</button><button class="tab" data-tab="hardware">外设与系统</button><button class="tab" data-tab="device">设备</button></div>
+        <div id="key-editor" class="tab-body"><div class="empty" id="empty">在左侧布局中选择一个按键开始编辑</div><div id="key-fields" hidden>
+          <div class="field-grid"><label>按键 ID<input data-key="id"></label><label>显示文字<input data-key="label"></label><label>GPIO<select data-key="gpio"></select></label><label>动作<select data-key="action"></select></label><label>特殊层绑定<select data-key="layer"></select></label><label>形状<select data-key="shape"><option value="circle">圆形</option><option value="rect">矩形</option></select></label><label>X 坐标 (mm)<input data-key="x" type="number" step="0.1"></label><label>Y 坐标 (mm)<input data-key="y" type="number" step="0.1"></label><label class="circle-field">直径 (mm)<input data-key="d" type="number" min="1" step="0.1"></label><label class="rect-field">宽度 (mm)<input data-key="w" type="number" min="1" step="0.1"></label><label class="rect-field">高度 (mm)<input data-key="h" type="number" min="1" step="0.1"></label><label class="rect-field">旋转 (°)<input data-key="rot" type="number" step="1"></label></div>
+          <button class="capture" id="capture">⌁　捕获 GPIO（按下实体按键）</button></div>
+        </div>
+        <div id="hardware-editor" class="tab-body" hidden><div class="field-grid"><label>上拉方式<select data-hw="pull"><option value="internal_pullup">内部上拉</option><option value="external_pullup">外部上拉</option></select></label><label>SOCD 清理<select data-hw="socd"><option value="neutral">Neutral（比赛默认）</option><option value="up_priority">Up Priority</option><option value="last_win">Last Win</option></select></label><label>按键去抖 (ms)<input data-hw="debounce_ms" type="number" min="1" max="10"></label><label>深睡眠等待 (min)<input data-hw="deep_sleep_min" type="number" min="0" max="120"></label><label>LF 晶振<select data-hw="lf_xtal"><option value="true">32.768 kHz 外部晶振</option><option value="false">内部 RC</option></select></label><label>扩展电源使能 GPIO<select data-hw="extvcc_en"></select></label><label>选择器模式<select data-hw="selector"><option value="none">无</option><option value="analog">模拟档位</option><option value="gpio">GPIO 开关</option></select></label><label>锁定 GPIO<select data-hw="lock_pin"></select></label><label>特殊层 GPIO<select data-hw="special_pin"></select></label><label>OLED<select data-hw="oled"><option value="false">关闭</option><option value="true">开启</option></select></label><label>OLED SDA<select data-hw="sda"></select></label><label>OLED SCL<select data-hw="scl"></select></label><label>OLED 地址<input data-hw="addr" placeholder="0x3c"></label><label>RGB GPIO<select data-hw="rgb_pin"></select></label><label>RGB 灯珠数量<input data-hw="rgb_count" type="number" min="0" max="48"></label><label>电池检测<select data-hw="battery"><option value="internal_vddh">内部 VDDH</option><option value="external_ain">外部 AIN</option></select></label><label>电池 AIN GPIO<select data-hw="battery_pin"></select></label></div><p class="note">P0.13 作为电源使能时固件不会将其驱动为低电平。无线配对 Flash 区域由固件独立保留。</p></div>
+        <div id="device-editor" class="tab-body" hidden><div class="device-card"><div><span class="eyebrow">WEBHID LINK</span><strong id="device-name">尚未连接</strong></div><button id="monitor" disabled>启动按键监控</button></div><div class="device-info" id="device-info">连接设备后显示固件版本、配置代数和无线网络参数。</div><div class="stack"><button id="save-device" disabled>写入设备 Flash</button><button id="read-device" disabled>从设备读取布局</button><button id="reboot" disabled>重启至 UF2 Bootloader</button><button class="danger" id="erase" disabled>擦除设备配置</button></div><hr><span class="eyebrow">OFFLINE UF2 EXPORT</span><p class="note">导出文件包含 Universal TX 应用、配置 Slot A 和擦除状态 Slot B。文件体积较大，烧录时间会更长。普通固件升级文件不含配置。</p><div class="stack"><button id="download-uf2">生成完整离线 UF2</button><label class="upload">选择 Universal TX BIN<input id="bin-file" type="file" accept=".bin,application/octet-stream"></label></div></div>
+      </aside>
+    </div>
+    <section class="bottom-grid"><div class="panel validation"><div class="panel-head"><div><span class="eyebrow">VALIDATION</span><h2>配置检查</h2></div><span id="validation-state" class="valid-badge">✓ 配置有效</span></div><div id="errors" class="errors">GPIO 唯一性、AIN 能力、外设组合和档位阈值会在导出前进行检查。</div></div><div class="panel assistant"><div><span class="eyebrow">AI WORKFLOW</span><h2>从 PCB 资料生成配置</h2><p>复制提示词，然后提供 KiCad / LCEDA 引脚表或布局坐标。</p></div><button id="prompt">复制 AI 转换提示词</button></div></section>
+    <div id="toast" role="status"></div>
+  </main><footer>Universal nRF52840 Hitbox · 配置在本地浏览器处理 · 无需服务器</footer>
+  <script type="module" src="app.mjs"></script>
+</body></html>

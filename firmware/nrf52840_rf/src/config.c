@@ -1,5 +1,7 @@
 #include "board.h"
+#ifndef TX_UNIVERSAL
 #include <board_config.h>
+#endif
 
 int ain_index(int pin)
 {

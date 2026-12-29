@@ -2,10 +2,10 @@ name: Build and Test nrf52840
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'feat/universal-webhid-config']
     tags: ['v*']
   pull_request:
-    branches: [main]
+    branches: [main, 'feat/universal-webhid-config']
   workflow_dispatch:
 
 permissions:
@@ -43,6 +43,10 @@ jobs:
           cmake -S . -B build -G Ninja
           cmake --build build
           ctest --test-dir build --output-on-failure --output-junit "$PWD/evidence/tests.xml"
+      - name: Run universal configurator tests
+        run: |
+          node --version
+          C_VECTOR_PATH="$PWD/build/universal-cfg-vector.bin" node --test tests/web_universal_test.mjs
       - name: Load pinned ARM GCC and newlib
         uses: actions/cache@v4
         id: arm

@@ -35,3 +35,10 @@ foreach(profile IN ITEMS promicro minimal)
   target_compile_definitions(board_${profile} PRIVATE TEST_${profile})
   add_test(NAME tx_board_${profile}_validation_and_layers COMMAND board_${profile})
 endforeach()
+
+add_executable(universal_cfg_test tests/universal_cfg.c
+  firmware/nrf52840_rf/src/universal_cfg.c
+  firmware/nrf52840_rf/src/config.c)
+target_include_directories(universal_cfg_test PRIVATE firmware/nrf52840_rf/src boards/minimal)
+add_test(NAME universal_config_crc_journal_validation
+  COMMAND universal_cfg_test ${CMAKE_BINARY_DIR}/universal-cfg-vector.bin)
