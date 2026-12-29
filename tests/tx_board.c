@@ -15,6 +15,16 @@ static void validate_pins(void)
     b.sda_pin=b.rgb_pin;assert(!board_valid(&b,NULL));
     b=tx_board;b.mode_ain_pin=7;assert(!board_valid(&b,NULL));
     b=tx_board;b.led_count=MAX_PIXELS+1;assert(!board_valid(&b,NULL));
+#elif defined(TEST_20cm_nrf)
+    const int expected[KEY_COUNT]={
+        43,47,45,31, 33,32,24,22, 9,38,36,11, 2,29,20,10,
+        PIN_NONE,PIN_NONE, 6,8,17, PIN_NONE,PIN_NONE
+    };
+    for(unsigned i=0;i<KEY_COUNT;i++)assert(b.keys[i]==expected[i]);
+    assert((used&(3u<<9))==(3u<<9) && b.extvcc_en_pin==13 && b.selector==NO_SELECTOR);
+    assert(b.sda_pin==PIN_NONE && b.scl_pin==PIN_NONE && b.rgb_pin==PIN_NONE && b.led_count==0);
+    assert(b.normal_mask==0x1cffff && b.pull==INTERNAL_PULLUP && b.battery==INTERNAL_VDDH);
+    b.keys[4]=b.extvcc_en_pin;assert(!board_valid(&b,NULL));
 #else
     assert(!(used&(3u<<9)) && b.keys[22]==47 && b.layer[22]==OPTIONS);
     b.battery_pin=b.lock_pin;assert(!board_valid(&b,NULL));
