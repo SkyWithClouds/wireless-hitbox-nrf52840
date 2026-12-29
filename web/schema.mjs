@@ -29,7 +29,7 @@ const gpioNumber = (value) => {
 const gpioName = (n) => (n < 0 ? 'NONE' : `P${n >= 32 ? 1 : 0}.${String(n % 32).padStart(2, '0')}`);
 export { gpioNumber, gpioName };
 
-// The same Draft 2020-12 profile is used in the standalone app, Pages and Node.
+// The same Draft 2020-12 profile is used in the standalone app and Node.
 // Only the schema keywords used by this project's v1 file are needed here.
 async function loadRules() {
   if (globalThis.__hitboxSchema) return globalThis.__hitboxSchema;

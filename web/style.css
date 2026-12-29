@@ -271,7 +271,7 @@ svg {
   pointer-events: none;
 }
 .key .pin-label {
-  fill: #8da0aa;
+  fill: #aabfc9;
   font-size: 2.3px;
 }
 .key:hover circle,
@@ -647,6 +647,13 @@ body.light .eyebrow {
   .legend {
     gap: 10px;
   }
+  .preset-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .preset-row .spacer { display: none; }
+  .preset-row .switch { grid-column: 2; grid-row: 1; justify-self: end; }
+  .preset-row button { padding: 9px; }
   .preset-row button b {
     display: block;
     margin: 3px 0 0;

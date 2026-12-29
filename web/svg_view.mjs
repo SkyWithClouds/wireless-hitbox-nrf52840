@@ -58,9 +58,10 @@ export function renderBoard(svg, profile, { selected = -1, pressed = 0, select =
             transform: key.rot ? `rotate(${key.rot} ${key.x} ${key.y})` : '',
           });
     g.append(shape);
+    const inside = key.shape === 'circle' && key.d >= 15;
     const label = make('text', {
       x: key.x,
-      y: key.y,
+      y: inside ? key.y - 1.5 : key.y,
       style: 'font-size:' + Math.min(4, ((key.d || key.w) * 1.35) / [...key.label].length) + 'px',
       'text-anchor': 'middle',
       'dominant-baseline': 'middle',
@@ -70,7 +71,8 @@ export function renderBoard(svg, profile, { selected = -1, pressed = 0, select =
     const extent = key.shape === 'circle' ? key.d : key.h;
     const small = make('text', {
       x: key.x,
-      y: key.y + extent / 2 + 3 >= height ? key.y - extent / 2 - 1 : key.y + extent / 2 + 3,
+      y: inside ? key.y + 4 : (key.y + extent / 2 + 3 >= height ? key.y - extent / 2 - 1 : key.y + extent / 2 + 3),
+      ...(inside ? { style: 'font-size:2.65px' } : {}),
       'text-anchor': 'middle',
       class: 'pin-label',
     });

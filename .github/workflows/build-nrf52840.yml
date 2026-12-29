@@ -144,7 +144,7 @@ jobs:
           )
           test "$(git -C deps/tinyusb rev-parse HEAD)" = "331c263400dd5ccf77264cab1fa6bbd9f374b44e"
           python3 tools/verify_universal_uf2.py 0x26000 0xe9000 0xe9000 0xea000 0xada52840 dist/v2_tx_nrf52840_universal/v2_tx_nrf52840_universal.uf2
-          python3 tools/stack_budget.py image/v2_tx_nrf52840_universal.elf image/CMakeFiles/v2_tx_nrf52840_universal.elf.dir 4096 | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 tools/stack_budget.py image/v2_tx_nrf52840_universal.elf image/CMakeFiles/v2_tx_nrf52840_universal.elf.dir 4096 | tee -a "$GITHUB_STEP_SUMMARY" evidence/stack-report.txt
       - name: Cross-link alternate TX board
         run: |
           cmake -S receiver -B alternate -G Ninja -DTX_BOARD=minimal -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/arm.cmake"
@@ -202,7 +202,7 @@ jobs:
       - name: Check flash, RAM and static stack budgets
         run: |
           for target in v2_rx_nrf52840_bridge v2_tx_nrf52840; do
-            python3 tools/stack_budget.py "image/$target.elf" "image/CMakeFiles/$target.elf.dir" 2048 | tee -a "$GITHUB_STEP_SUMMARY"
+            python3 tools/stack_budget.py "image/$target.elf" "image/CMakeFiles/$target.elf.dir" 2048 | tee -a "$GITHUB_STEP_SUMMARY" evidence/stack-report.txt
           done
         shell: bash
       - name: Verify release manifest for every target
@@ -221,6 +221,17 @@ jobs:
           cp -r dist/v2_tx_nrf52840_universal dist/v2_rx_nrf52840_bridge dist/configured profiles schemas delivery/
           cp dist/web-configurator/hitbox-configurator-offline.html dist/web-configurator-offline.zip docs/UNIVERSAL_FIRMWARE_USER_GUIDE.md docs/UNIVERSAL_HARDWARE_ACCEPTANCE.md delivery/
           cp evidence/source-commit.txt delivery/
+          cp docs/UNIVERSAL_FIRMWARE_PROGRESS.md delivery/
+          {
+            echo
+            echo "## 本次交付 $GITHUB_SHA"
+            echo
+            echo "[查看云端运行]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+            echo
+            echo "已通过 CTest、Node、Chromium 离线与模拟 HID 测试、固件构建、RX 固定哈希和 UF2 检查。"
+            echo
+            cat evidence/stack-report.txt
+          } >> delivery/UNIVERSAL_FIRMWARE_PROGRESS.md
           git archive --format=zip --output=delivery/source.zip HEAD
           cd delivery
           find . -type f -print0 | sort -z | xargs -0 sha256sum > ../manifest

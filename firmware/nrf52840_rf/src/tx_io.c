@@ -73,6 +73,11 @@ bool board_init(void)
     }
     // Free XL1/XL2 on profiles that assign either pin to GPIO.
     unsigned source=tx_board.lf_xtal && !(used&3)?CLOCK_LFCLKSRC_SRC_Xtal:CLOCK_LFCLKSRC_SRC_RC;
+#ifdef TX_UNIVERSAL
+    // USB must remain usable for correcting a profile that assumes an
+    // external LF crystal on a board that has none.
+    if(universal_usb_present())source=CLOCK_LFCLKSRC_SRC_RC;
+#endif
     if((NRF_CLOCK->LFCLKSTAT&CLOCK_LFCLKSTAT_STATE_Msk) &&
        ((NRF_CLOCK->LFCLKSTAT&CLOCK_LFCLKSTAT_SRC_Msk)>>CLOCK_LFCLKSTAT_SRC_Pos)!=source){
         NRF_CLOCK->TASKS_LFCLKSTOP=1;
@@ -81,7 +86,11 @@ bool board_init(void)
     if(!(NRF_CLOCK->LFCLKSTAT&CLOCK_LFCLKSTAT_STATE_Msk)){
         NRF_CLOCK->LFCLKSRC=source;
         NRF_CLOCK->TASKS_LFCLKSTART=1;
-        while(!(NRF_CLOCK->LFCLKSTAT&CLOCK_LFCLKSTAT_STATE_Msk)){}
+        while(!(NRF_CLOCK->LFCLKSTAT&CLOCK_LFCLKSTAT_STATE_Msk)){
+#ifdef TX_UNIVERSAL
+            if(source==CLOCK_LFCLKSRC_SRC_Xtal && universal_usb_present())NVIC_SystemReset();
+#endif
+        }
     }
     gpio_isolate(tx_board.sda_pin);gpio_isolate(tx_board.scl_pin);gpio_isolate(tx_board.rgb_pin);
     gpio_isolate(tx_board.mode_ain_pin);gpio_isolate(tx_board.battery_pin);
