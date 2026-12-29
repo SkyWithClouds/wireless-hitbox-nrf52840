@@ -233,7 +233,7 @@ static const uintptr_t vectors[64] = {
     [0] = (uintptr_t)&_estack,
     [1] = (uintptr_t)Reset_Handler,
     [2 ... 15] = (uintptr_t)fault,
-    [16 + POWER_CLOCK_IRQn] = (uintptr_t)power_clock_irq,
+    [16 + CLOCK_POWER_IRQn] = (uintptr_t)power_clock_irq,
     [16 + RTC2_IRQn] = (uintptr_t)rtc_irq,
     [16 + USBD_IRQn] = (uintptr_t)usbd_irq
 };
@@ -286,7 +286,7 @@ static void run(void)
     __DSB();
 
     NVIC_SetPriority(USBD_IRQn, 2);
-    NVIC_SetPriority(POWER_CLOCK_IRQn, 2);
+    NVIC_SetPriority(CLOCK_POWER_IRQn, 2);
     NVIC_SetPriority(RTC2_IRQn, 3);
 
     tud_init(0);
@@ -306,8 +306,8 @@ static void run(void)
     }
     NRF_POWER->INTENSET = POWER_INTENSET_USBDETECTED_Msk | POWER_INTENSET_USBREMOVED_Msk |
                           POWER_INTENSET_USBPWRRDY_Msk;
-    NVIC_ClearPendingIRQ(POWER_CLOCK_IRQn);
-    NVIC_EnableIRQ(POWER_CLOCK_IRQn);
+    NVIC_ClearPendingIRQ(CLOCK_POWER_IRQn);
+    NVIC_EnableIRQ(CLOCK_POWER_IRQn);
     NVIC_EnableIRQ(RTC2_IRQn);
     __enable_irq();
 
