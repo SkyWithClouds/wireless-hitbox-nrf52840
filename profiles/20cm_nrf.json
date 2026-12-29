@@ -1,266 +1,78 @@
 {
-    "schema":  "hitbox-profile/v1",
-    "meta":  {
-                 "name":  "20cm nRF52840 无线 Hitbox",
-                 "version":  "2.0",
-                 "mcu":  "nrf52840_supermini",
-                 "notes":  "16 个 Kailh Choc/MX 按键与 3 个右上方功能键。坐标原点在左上角，Y 轴向下。"
-             },
-    "hardware":  {
-                     "lf_xtal":  true,
-                     "pull":  "internal_pullup",
-                     "battery":  {
-                                     "mode":  "internal_vddh",
-                                     "pin":  null
-                                 },
-                     "selector":  {
-                                      "mode":  "none",
-                                      "mode_ain_pin":  null,
-                                      "lock_pin":  null,
-                                      "special_pin":  null
-                                  },
-                     "oled":  {
-                                  "enabled":  false,
-                                  "sda":  null,
-                                  "scl":  null,
-                                  "panel":  "ssd1306",
-                                  "addr":  null
-                              },
-                     "rgb":  {
-                                 "enabled":  false,
-                                 "pin":  null,
-                                 "count":  0,
-                                 "order":  "grb",
-                                 "max_ma":  0
-                             },
-                     "extvcc_en":  "P0.13",
-                     "defaults":  {
-                                      "socd":  "neutral",
-                                      "debounce_ms":  5,
-                                      "deep_sleep_min":  5
-                                  }
-                 },
-    "layout":  {
-                   "units":  "mm",
-                   "origin":  "top-left",
-                   "board":  {
-                                 "width":  200.0,
-                                 "height":  100.0,
-                                 "corner_radius":  3.0
-                             },
-                   "cutouts":  [
-                                   {
-                                       "label":  "BAT",
-                                       "x":  15.0,
-                                       "y":  56.0,
-                                       "w":  39.0,
-                                       "h":  33.0,
-                                       "r":  2.0
-                                   },
-                                   {
-                                       "label":  "SW_PWR",
-                                       "x":  69.7,
-                                       "y":  0.0,
-                                       "w":  13.6,
-                                       "h":  10.8,
-                                       "r":  0.8
-                                   }
-                               ],
-                   "oled_box":  null
-               },
-    "keys":  [
-                 {
-                     "id":  "U5",
-                     "label":  "U",
-                     "gpio":  "P1.11",
-                     "action":  "UP",
-                     "x":  80.0,
-                     "y":  88.0,
-                     "shape":  "circle",
-                     "d":  18.0
-                 },
-                 {
-                     "id":  "U4",
-                     "label":  "D",
-                     "gpio":  "P1.15",
-                     "action":  "DOWN",
-                     "x":  48.0,
-                     "y":  41.0,
-                     "shape":  "circle",
-                     "d":  18.0
-                 },
-                 {
-                     "id":  "U2",
-                     "label":  "L",
-                     "gpio":  "P1.13",
-                     "action":  "LEFT",
-                     "x":  20.0,
-                     "y":  41.0,
-                     "shape":  "circle",
-                     "d":  18.0
-                 },
-                 {
-                     "id":  "U3",
-                     "label":  "R",
-                     "gpio":  "P0.31",
-                     "action":  "RIGHT",
-                     "x":  74.0,
-                     "y":  51.0,
-                     "shape":  "circle",
-                     "d":  18.0
-                 },
-                 {
-                     "id":  "U11",
-                     "label":  "LP",
-                     "gpio":  "P1.01",
-                     "action":  "A1",
-                     "x":  117.0,
-                     "y":  38.0,
-                     "shape":  "circle",
-                     "d":  18.0
-                 },
-                 {
-                     "id":  "U10",
-                     "label":  "MP",
-                     "gpio":  "P1.00",
-                     "action":  "A2",
-                     "x":  141.0,
-                     "y":  29.0,
-                     "shape":  "circle",
-                     "d":  18.0
-                 },
-                 {
-                     "id":  "U9",
-                     "label":  "HP",
-                     "gpio":  "P0.24",
-                     "action":  "A3",
-                     "x":  166.0,
-                     "y":  24.0,
-                     "shape":  "circle",
-                     "d":  18.0
-                 },
-                 {
-                     "id":  "U8",
-                     "label":  "L1",
-                     "gpio":  "P0.22",
-                     "action":  "A4",
-                     "x":  190.0,
-                     "y":  23.0,
-                     "shape":  "circle",
-                     "d":  18.0
-                 },
-                 {
-                     "id":  "U15",
-                     "label":  "LK",
-                     "gpio":  "P0.09",
-                     "action":  "A5",
-                     "x":  119.0,
-                     "y":  65.0,
-                     "shape":  "circle",
-                     "d":  18.0
-                 },
-                 {
-                     "id":  "U14",
-                     "label":  "MK",
-                     "gpio":  "P1.06",
-                     "action":  "A6",
-                     "x":  143.0,
-                     "y":  55.0,
-                     "shape":  "circle",
-                     "d":  18.0
-                 },
-                 {
-                     "id":  "U13",
-                     "label":  "HK",
-                     "gpio":  "P1.04",
-                     "action":  "A7",
-                     "x":  167.0,
-                     "y":  51.0,
-                     "shape":  "circle",
-                     "d":  18.0
-                 },
-                 {
-                     "id":  "U12",
-                     "label":  "L2",
-                     "gpio":  "P0.11",
-                     "action":  "A8",
-                     "x":  191.0,
-                     "y":  49.0,
-                     "shape":  "circle",
-                     "d":  18.0
-                 },
-                 {
-                     "id":  "U7",
-                     "label":  "P1",
-                     "gpio":  "P0.02",
-                     "action":  "A9",
-                     "x":  25.0,
-                     "y":  14.0,
-                     "shape":  "circle",
-                     "d":  18.0
-                 },
-                 {
-                     "id":  "U1",
-                     "label":  "P2",
-                     "gpio":  "P0.29",
-                     "action":  "A10",
-                     "x":  56.0,
-                     "y":  17.0,
-                     "shape":  "circle",
-                     "d":  18.0
-                 },
-                 {
-                     "id":  "U17",
-                     "label":  "P3",
-                     "gpio":  "P0.20",
-                     "action":  "A11",
-                     "x":  120.0,
-                     "y":  11.0,
-                     "shape":  "circle",
-                     "d":  18.0
-                 },
-                 {
-                     "id":  "U16",
-                     "label":  "P4",
-                     "gpio":  "P0.10",
-                     "action":  "A12",
-                     "x":  120.0,
-                     "y":  88.0,
-                     "shape":  "circle",
-                     "d":  18.0
-                 },
-                 {
-                     "id":  "SW3",
-                     "label":  "FN1",
-                     "gpio":  "P0.06",
-                     "action":  "F1",
-                     "x":  149.0,
-                     "y":  5.0,
-                     "shape":  "rect",
-                     "w":  6.0,
-                     "h":  6.0
-                 },
-                 {
-                     "id":  "SW1",
-                     "label":  "FN2",
-                     "gpio":  "P0.08",
-                     "action":  "F2",
-                     "x":  164.0,
-                     "y":  5.0,
-                     "shape":  "rect",
-                     "w":  6.0,
-                     "h":  6.0
-                 },
-                 {
-                     "id":  "SW2",
-                     "label":  "FN3",
-                     "gpio":  "P0.17",
-                     "action":  "F3",
-                     "x":  179.0,
-                     "y":  5.0,
-                     "shape":  "rect",
-                     "w":  6.0,
-                     "h":  6.0
-                 }
-             ]
+  "schema": "hitbox-profile/v1",
+  "meta": {
+    "name": "20cm-无线nrf",
+    "version": "2.0",
+    "mcu": "nrf52840_supermini",
+    "notes": "16 Kailh Choc/MX sockets + 3 top-right FN tactile switches (coordinates from layout_spec.json, y_down = -y)"
+  },
+  "hardware": {
+    "lf_xtal": true,
+    "pull": "internal_pullup",
+    "battery": {
+      "mode": "internal_vddh",
+      "pin": null
+    },
+    "selector": {
+      "mode": "none",
+      "mode_ain_pin": null,
+      "lock_pin": null,
+      "special_pin": null
+    },
+    "oled": {
+      "enabled": false,
+      "sda": null,
+      "scl": null,
+      "panel": "ssd1306",
+      "addr": null
+    },
+    "rgb": {
+      "enabled": false,
+      "pin": null,
+      "count": 0,
+      "order": "grb",
+      "max_ma": 0
+    },
+    "extvcc_en": "P0.13",
+    "defaults": {
+      "socd": "neutral",
+      "debounce_ms": 5,
+      "deep_sleep_min": 5
+    }
+  },
+  "layout": {
+    "units": "mm",
+    "origin": "top-left",
+    "board": {
+      "width": 200.0,
+      "height": 100.0,
+      "corner_radius": 3.0
+    },
+    "cutouts": [
+      { "label": "BAT", "x": 15.0, "y": 56.0, "w": 39.0, "h": 33.0, "r": 2.0 },
+      { "label": "SW_PWR", "x": 69.7, "y": 0.0, "w": 13.6, "h": 10.8, "r": 0.8 }
+    ],
+    "oled_box": null
+  },
+  "keys": [
+    { "id": "U5",  "label": "U",   "gpio": "P1.11", "action": "UP",    "x": 80.0,  "y": 88.0, "shape": "circle", "d": 18.0 },
+    { "id": "U4",  "label": "D",   "gpio": "P1.15", "action": "DOWN",  "x": 48.0,  "y": 41.0, "shape": "circle", "d": 18.0 },
+    { "id": "U2",  "label": "L",   "gpio": "P1.13", "action": "LEFT",  "x": 20.0,  "y": 41.0, "shape": "circle", "d": 18.0 },
+    { "id": "U3",  "label": "R",   "gpio": "P0.31", "action": "RIGHT", "x": 74.0,  "y": 51.0, "shape": "circle", "d": 18.0 },
+    { "id": "U11", "label": "LP",  "gpio": "P1.01", "action": "A1",    "x": 117.0, "y": 38.0, "shape": "circle", "d": 18.0 },
+    { "id": "U10", "label": "MP",  "gpio": "P1.00", "action": "A2",    "x": 141.0, "y": 29.0, "shape": "circle", "d": 18.0 },
+    { "id": "U9",  "label": "HP",  "gpio": "P0.24", "action": "A3",    "x": 166.0, "y": 24.0, "shape": "circle", "d": 18.0 },
+    { "id": "U8",  "label": "L1",  "gpio": "P0.22", "action": "A4",    "x": 190.0, "y": 23.0, "shape": "circle", "d": 18.0 },
+    { "id": "U15", "label": "LK",  "gpio": "P0.09", "action": "A5",    "x": 119.0, "y": 65.0, "shape": "circle", "d": 18.0 },
+    { "id": "U14", "label": "MK",  "gpio": "P1.06", "action": "A6",    "x": 143.0, "y": 55.0, "shape": "circle", "d": 18.0 },
+    { "id": "U13", "label": "HK",  "gpio": "P1.04", "action": "A7",    "x": 167.0, "y": 51.0, "shape": "circle", "d": 18.0 },
+    { "id": "U12", "label": "L2",  "gpio": "P0.11", "action": "A8",    "x": 191.0, "y": 49.0, "shape": "circle", "d": 18.0 },
+    { "id": "U7",  "label": "P1",  "gpio": "P0.02", "action": "A9",    "x": 25.0,  "y": 14.0, "shape": "circle", "d": 18.0 },
+    { "id": "U1",  "label": "P2",  "gpio": "P0.29", "action": "A10",   "x": 56.0,  "y": 17.0, "shape": "circle", "d": 18.0 },
+    { "id": "U17", "label": "P3",  "gpio": "P0.20", "action": "A11",   "x": 120.0, "y": 11.0, "shape": "circle", "d": 18.0 },
+    { "id": "U16", "label": "P4",  "gpio": "P0.10", "action": "A12",   "x": 120.0, "y": 88.0, "shape": "circle", "d": 18.0 },
+    { "id": "SW3", "label": "FN1", "gpio": "P0.06", "action": "F1",    "x": 149.0, "y": 5.0,  "shape": "rect",   "w": 6.0, "h": 6.0 },
+    { "id": "SW1", "label": "FN2", "gpio": "P0.08", "action": "F2",    "x": 164.0, "y": 5.0,  "shape": "rect",   "w": 6.0, "h": 6.0 },
+    { "id": "SW2", "label": "FN3", "gpio": "P0.17", "action": "F3",    "x": 179.0, "y": 5.0,  "shape": "rect",   "w": 6.0, "h": 6.0 }
+  ]
 }

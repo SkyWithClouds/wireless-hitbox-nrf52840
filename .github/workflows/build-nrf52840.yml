@@ -44,6 +44,10 @@ jobs:
           cmake --build build
           ctest --test-dir build --output-on-failure --output-junit "$PWD/evidence/tests.xml"
       - name: Run universal configurator tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Execute universal configurator tests
         run: |
           node --version
           C_VECTOR_PATH="$PWD/build/universal-cfg-vector.bin" node --test tests/web_universal_test.mjs
@@ -86,9 +90,23 @@ jobs:
           path: deps/cmsis
           persist-credentials: false
 
+      - uses: actions/checkout@v4
+        with:
+          repository: hathach/tinyusb
+          ref: 331c263400dd5ccf77264cab1fa6bbd9f374b44e # 0.19.0
+          path: deps/tinyusb
+          persist-credentials: false
+
+      # From TinyUSB 0.19.0 tools/get_deps.py. Keep RX on its original MDK.
+      - uses: actions/checkout@v4
+        with:
+          repository: NordicSemiconductor/nrfx
+          ref: 7c47cc0a56ce44658e6da2458e86cd8783ccc4a2
+          path: deps/usb-nrfx
+          persist-credentials: false
       - name: Build receiver and transmitter
         run: |
-          cmake -S receiver -B image -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/arm.cmake"
+          cmake -S receiver -B image -G Ninja -DTX_UNIVERSAL=ON -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/arm.cmake"
           cmake --build image
           for name in v2_rx_nrf52840_bridge v2_tx_nrf52840; do
             mkdir -p "dist/$name"
@@ -107,10 +125,32 @@ jobs:
             )
           done
           echo "baea38220f11227931ecb791569636f9f6da162a2b7adbc3214a1cbf275c7daf  dist/v2_rx_nrf52840_bridge/v2_rx_nrf52840_bridge.uf2" | sha256sum -c -
+      - name: Build universal TX and package firmware
+        run: |
+          set -o pipefail
+          mkdir -p dist/v2_tx_nrf52840_universal
+          (
+            cd dist/v2_tx_nrf52840_universal
+            cp "../../image/v2_tx_nrf52840_universal.elf" .
+            arm-none-eabi-objcopy -O binary v2_tx_nrf52840_universal.elf v2_tx_nrf52840_universal.bin
+            arm-none-eabi-objcopy -O ihex v2_tx_nrf52840_universal.elf v2_tx_nrf52840_universal.hex
+            arm-none-eabi-objcopy -I ihex -O binary v2_tx_nrf52840_universal.hex roundtrip
+            cmp roundtrip v2_tx_nrf52840_universal.bin
+            rm roundtrip
+            python3 ../../tools/uf2conv.py v2_tx_nrf52840_universal.bin 0x26000 0xada52840 v2_tx_nrf52840_universal.uf2
+            python3 ../../tools/verify_image.py v2_tx_nrf52840_universal 0x26000 0xe9000 0xada52840
+            sha256sum *.elf *.hex *.bin *.uf2 > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+          test "$(git -C deps/tinyusb rev-parse HEAD)" = "331c263400dd5ccf77264cab1fa6bbd9f374b44e"
+          python3 tools/verify_universal_uf2.py 0x26000 0xe9000 0xe9000 0xea000 0xada52840 dist/v2_tx_nrf52840_universal/v2_tx_nrf52840_universal.uf2
+          python3 tools/stack_budget.py image/v2_tx_nrf52840_universal.elf image/CMakeFiles/v2_tx_nrf52840_universal.elf.dir 4096 | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Cross-link alternate TX board
         run: |
           cmake -S receiver -B alternate -G Ninja -DTX_BOARD=minimal -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/arm.cmake"
           cmake --build alternate --target v2_tx_nrf52840.elf
+          cmake -S receiver -B small -G Ninja -DTX_BOARD=20cm_nrf -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/arm.cmake"
+          cmake --build small --target v2_tx_nrf52840.elf
       - uses: actions/upload-artifact@v4
         with:
           name: v2_rx_nrf52840_bridge
@@ -121,6 +161,25 @@ jobs:
           name: v2_tx_nrf52840
           path: dist/v2_tx_nrf52840/
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2_tx_nrf52840_universal
+          path: dist/v2_tx_nrf52840_universal/
+          if-no-files-found: error
+      - name: Package offline configurator
+        run: node tools/package_web.mjs "$PWD/dist/web-configurator"
+      - name: Create offline configurator archive
+        run: (cd dist && zip -q -r web-configurator-offline.zip web-configurator)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-configurator
+          path: dist/web-configurator/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-configurator-offline
+          path: dist/web-configurator-offline.zip
+          if-no-files-found: error
 
       - name: Check flash, RAM and static stack budgets
         run: |
@@ -130,7 +189,7 @@ jobs:
         shell: bash
       - name: Verify release manifest for every target
         run: |
-          python3 tools/release_assets.py dist/v2_rx_nrf52840_bridge dist/v2_tx_nrf52840
+          python3 tools/release_assets.py dist/v2_rx_nrf52840_bridge dist/v2_tx_nrf52840 dist/v2_tx_nrf52840_universal
           (cd release-assets && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:

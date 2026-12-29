@@ -24,6 +24,9 @@ typedef struct {
     unsigned divider_num, divider_den; // external source voltage / pin voltage
     uint32_t normal_mask;
     enum binding layer[KEY_COUNT]; // one action per physical input
+#ifdef TX_UNIVERSAL
+    uint8_t rgb_max_ma, debounce_ms, deep_sleep_min;
+#endif
 } tx_board_t;
 #ifdef TX_UNIVERSAL
 extern tx_board_t tx_board;

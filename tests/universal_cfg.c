@@ -23,7 +23,7 @@ static universal_hw_cfg_t valid_hw(void)
 
 int main(int argc, char **argv)
 {
-    static universal_config_t a, b;
+    static universal_config_t a, b, empty;
     assert(sizeof(config_hdr_t) == 32 && sizeof(universal_hw_cfg_t) == 256);
     assert(sizeof(universal_config_t) == 4096);
     assert(universal_crc32("123456789", 9) == UINT32_C(0xcbf43926));
@@ -45,8 +45,14 @@ int main(int argc, char **argv)
     assert(universal_config_newest(&a, &b, 0) == 1); // generation wraps
     b.header.magic = 0; // interrupted commit: keep previous page
     assert(universal_config_newest(&a, &b, 0) == 0);
+    memset(&empty, 0xff, sizeof(empty));
+    assert(universal_config_newest(&empty, &empty, 0) == -1); // SAFE_UNCONFIGURED
     b = a;
     b.hw.keys[1] = b.hw.keys[0] = 4;
+    b.header.crc32_payload = universal_crc32(&b.hw, sizeof(b.hw) + b.header.layout_len);
+    assert(!universal_config_validate(&b, sizeof(b), 0, NULL, 0));
+    b = a;
+    b.hw.keys[0] = 48;
     b.header.crc32_payload = universal_crc32(&b.hw, sizeof(b.hw) + b.header.layout_len);
     assert(!universal_config_validate(&b, sizeof(b), 0, NULL, 0));
     b = a;

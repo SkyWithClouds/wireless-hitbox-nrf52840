@@ -1,5 +1,8 @@
 #include "tx_io.h"
 #include "battery.h"
+#ifdef TX_UNIVERSAL
+#include "universal_usb.h"
+#endif
 
 enum { ISOLATE=GPIO_PIN_CNF_INPUT_Disconnect << GPIO_PIN_CNF_INPUT_Pos,
        PULL_UP=GPIO_PIN_CNF_PULL_Pullup << GPIO_PIN_CNF_PULL_Pos };
@@ -22,6 +25,28 @@ static bool low(int pin)
 {
     return pin!=PIN_NONE && !(gpio_port(pin)->IN & (1u<<(pin%32)));
 }
+#ifdef TX_UNIVERSAL
+// SWDIO/SWDCLK are dedicated pads. P1.13/14 are normal GPIO.
+static bool reserved(unsigned pin)
+{
+    return pin==18 || NRF_UICR->PSELRESET[0]==pin || NRF_UICR->PSELRESET[1]==pin;
+}
+void board_safe_isolate(void)
+{
+    for(unsigned pin=0;pin<GPIO_COUNT;pin++)if(!reserved(pin))gpio_isolate(pin);
+}
+void board_probe(bool enable)
+{
+    uint64_t used=0;
+    board_valid(&tx_board,&used);
+    for(unsigned pin=2;pin<GPIO_COUNT;pin++){
+        if(reserved(pin)||pin==13||(used&(1ull<<pin)))continue;
+        if((pin==9||pin==10)&&(NRF_UICR->NFCPINS&UICR_NFCPINS_PROTECT_Msk))continue;
+        if(enable)input(pin,PULL_UP,0);
+        else gpio_isolate(pin);
+    }
+}
+#endif
 bool board_init(void)
 {
     uint64_t used;
@@ -31,12 +56,20 @@ bool board_init(void)
         if(reset<GPIO_COUNT && (used&(UINT64_C(1)<<reset)))return false;
     }
     if((used&((1u<<9)|(1u<<10))) && (NRF_UICR->NFCPINS&UICR_NFCPINS_PROTECT_Msk)){
+#ifdef TX_UNIVERSAL
+        if(!universal_usb_present()){
+#endif
         NRF_NVMC->CONFIG=NVMC_CONFIG_WEN_Wen;
         while(!NRF_NVMC->READY){}
         NRF_UICR->NFCPINS &= ~UICR_NFCPINS_PROTECT_Msk;
         while(!NRF_NVMC->READY){}
         NRF_NVMC->CONFIG=NVMC_CONFIG_WEN_Ren;
+        while(!NRF_NVMC->READY){}
+        if(NRF_UICR->NFCPINS&UICR_NFCPINS_PROTECT_Msk)return false;
         NVIC_SystemReset();
+#ifdef TX_UNIVERSAL
+        }
+#endif
     }
     // Free XL1/XL2 on profiles that assign either pin to GPIO.
     unsigned source=tx_board.lf_xtal && !(used&3)?CLOCK_LFCLKSRC_SRC_Xtal:CLOCK_LFCLKSRC_SRC_RC;

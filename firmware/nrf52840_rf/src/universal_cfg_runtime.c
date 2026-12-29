@@ -1,6 +1,7 @@
 #include "universal_cfg_runtime.h"
-#include "nrf52840.h"
-#include "nrf52840_bitfields.h"
+#ifndef HOST_JOURNAL
+#include "tx_io.h"
+#endif
 #include <string.h>
 
 extern uint32_t __config_a[], __config_b[];
@@ -8,26 +9,56 @@ tx_board_t tx_board;
 static volatile uint32_t *const flash_pages[2] = {__config_a, __config_b};
 static universal_config_t pages[2] __attribute__((aligned(4)));
 static universal_config_t pending __attribute__((aligned(4)));
-static uint8_t staging[CONFIG_HW_LEN + CONFIG_LAYOUT_MAX] __attribute__((aligned(4)));
+static uint8_t staging[CONFIG_PAGE_SIZE];
 static uint8_t staging_seen[(CONFIG_HW_LEN + CONFIG_LAYOUT_MAX + 7u) / 8u];
 static uint32_t expected_crc;
 static uint16_t expected_length, received_high;
-static bool write_open, active_valid;
+static bool write_open, active_valid, apply_pending;
 static int active_page = -1;
+#ifdef HOST_JOURNAL
+extern bool erase_page(volatile uint32_t *);
+extern bool program(volatile uint32_t *,uint32_t);
+#else
+static void mode(uint32_t value)
+{
+    NRF_NVMC->CONFIG=value;
+    while(!NRF_NVMC->READY){}
+    __DSB();
+}
+static bool erase_page(volatile uint32_t *dst)
+{
+    mode(NVMC_CONFIG_WEN_Een);
+    NRF_NVMC->ERASEPAGE=(uintptr_t)dst;
+    while(!NRF_NVMC->READY){}
+    mode(NVMC_CONFIG_WEN_Ren);
+    for(unsigned i=0;i<1024;i++)if(dst[i]!=UINT32_MAX)return false;
+    return true;
+}
+static bool program(volatile uint32_t *dst,uint32_t word)
+{
+    *dst=word;
+    while(!NRF_NVMC->READY){}
+    return *dst==word;
+}
+#endif
 
 static uint64_t reset_mask(void)
 {
     uint64_t mask = 0;
+#ifndef HOST_JOURNAL
     for (unsigned i = 0; i < 2; ++i)
         if (NRF_UICR->PSELRESET[i] < GPIO_COUNT) mask |= UINT64_C(1) << NRF_UICR->PSELRESET[i];
+#endif
     return mask;
 }
 
 static void snapshot(unsigned page, universal_config_t *dst)
 {
     volatile uint32_t *src = flash_pages[page];
-    uint32_t *words = (uint32_t *)dst;
-    for (unsigned i = 0; i < sizeof(*dst) / 4; ++i) words[i] = src[i];
+    for (unsigned i=0;i<sizeof(*dst)/4;i++){
+        uint32_t word=src[i];
+        memcpy((uint8_t *)dst+i*4,&word,4);
+    }
 }
 
 bool universal_cfg_load(void)
@@ -52,11 +83,14 @@ bool universal_cfg_load(void)
     return true;
 }
 
+bool universal_cfg_is_active(void){return active_valid;}
+bool universal_cfg_take_apply_pending(void){bool pending=apply_pending;apply_pending=false;return pending;}
+
 bool universal_cfg_read(uint16_t offset, uint8_t *out, uint16_t length)
 {
     if (!active_valid || (uint32_t)offset + length > CONFIG_HW_LEN + pages[active_page].header.layout_len)
         return false;
-    memcpy(out, (const uint8_t *)&pages[active_page].hw + offset, length);
+    memcpy(out, (const uint8_t *)&pages[active_page] + 32 + offset, length);
     return true;
 }
 
@@ -81,55 +115,62 @@ bool universal_cfg_write_chunk(uint16_t offset, const uint8_t *data, uint8_t len
     return true;
 }
 
-static bool flash_ready(void)
+static bool store(volatile uint32_t *dst)
 {
-    while (!NRF_NVMC->READY) {}
-    return true;
+    if(!erase_page(dst))return false;
+#ifndef HOST_JOURNAL
+    mode(NVMC_CONFIG_WEN_Wen);
+#endif
+    unsigned end=(32+CONFIG_HW_LEN+pending.header.layout_len+3)/4;
+    bool ok=true;
+    // Program and verify payload, header, then the commit word.
+    for(unsigned step=0;step<end;step++){
+        unsigned i=step<end-8?step+8:(step+9-end)%8;
+        uint32_t word;
+        memcpy(&word,(uint8_t *)&pending+4*i,4);
+        if(!program(dst+i,word) || dst[i]!=word){ok=false;break;}
+    }
+#ifndef HOST_JOURNAL
+    mode(NVMC_CONFIG_WEN_Ren);
+#endif
+    return ok;
 }
 
-bool universal_cfg_write_commit(uint32_t *generation)
+uint8_t universal_cfg_write_commit(uint32_t *generation)
 {
-    if (!write_open || received_high != expected_length || universal_crc32(staging, expected_length) != expected_crc)
-        return false;
+    if (!write_open) return 6;
+    if (received_high != expected_length) return 1;
+    if (universal_crc32(staging, expected_length) != expected_crc) return 2;
     for (unsigned i = 0; i < expected_length; ++i)
-        if (!(staging_seen[i >> 3] & (uint8_t)(1u << (i & 7)))) return false;
-    universal_hw_cfg_t *hw = (universal_hw_cfg_t *)staging;
-    if (!universal_hw_valid(hw, reset_mask(), NULL, 0)) return false;
+        if (!(staging_seen[i >> 3] & (uint8_t)(1u << (i & 7)))) return 1;
+    static universal_hw_cfg_t hw;
+    memcpy(&hw,staging,sizeof(hw));
+    if (!universal_hw_valid(&hw, reset_mask(), NULL, 0)) return 3;
     unsigned layout_len = expected_length - CONFIG_HW_LEN;
     uint32_t next = active_valid ? pages[active_page].header.generation + 1u : 1u;
-    if (!universal_config_build(&pending, hw, staging + CONFIG_HW_LEN, layout_len, next)) return false;
+    if (!universal_config_build(&pending, &hw, staging + CONFIG_HW_LEN, layout_len, next)) return 3;
     unsigned dst_index = active_page == 0 ? 1u : 0u;
-    volatile uint32_t *dst = flash_pages[dst_index];
-    NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Een;
-    flash_ready(); NRF_NVMC->ERASEPAGE = (uintptr_t)dst; flash_ready();
-    NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Wen; flash_ready();
-    const uint32_t *src = (const uint32_t *)&pending;
-    // Payload is written first. Header word zero is the commit marker and is last.
-    for (unsigned i = 8; i < (CONFIG_PAYLOAD_OFFSET + CONFIG_HW_LEN + layout_len) / 4; ++i) {
-        dst[i] = src[i]; flash_ready();
-    }
-    for (unsigned i = 1; i < 8; ++i) { dst[i] = src[i]; flash_ready(); }
-    dst[0] = src[0]; flash_ready();
-    NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren; flash_ready(); __DSB();
+    write_open=false;
+    if(!store(flash_pages[dst_index]))return 4;
     snapshot(dst_index, &pages[dst_index]);
-    if (!universal_config_validate(&pages[dst_index], sizeof(pages[dst_index]), reset_mask(), NULL, 0)) return false;
+    if(memcmp(&pending,&pages[dst_index],sizeof(pending)))return 4;
+    if (!universal_config_validate(&pages[dst_index], sizeof(pages[dst_index]), reset_mask(), NULL, 0)) return 4;
     active_page = (int)dst_index;
     active_valid = true;
-    universal_hw_to_tx(&pages[dst_index].hw, &tx_board);
     write_open = false;
+    apply_pending = true;
     if (generation) *generation = next;
-    return true;
+    return 0;
 }
 
-void universal_cfg_erase(void)
+bool universal_cfg_erase(void)
 {
-    NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Een; flash_ready();
-    NRF_NVMC->ERASEPAGE = (uintptr_t)flash_pages[0]; flash_ready();
-    NRF_NVMC->ERASEPAGE = (uintptr_t)flash_pages[1]; flash_ready();
-    NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren; flash_ready(); __DSB();
-    active_page = -1;
-    active_valid = false;
-    (void)universal_cfg_load();
+    write_open=false;
+    unsigned last=active_page==1;
+    bool ok=erase_page(flash_pages[1-last]) && erase_page(flash_pages[last]);
+    universal_cfg_load();
+    apply_pending=true;
+    return ok && !active_valid;
 }
 
 uint32_t universal_cfg_generation(void)

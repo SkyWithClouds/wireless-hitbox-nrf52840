@@ -52,4 +52,6 @@ static inline slot_t make_slot(network_t net,uint32_t generation)
 }
 extern network_t game_network;
 void network_load(void);
+bool network_configure(network_t net);
+uint32_t network_generation(void);
 void pair_window(bool transmitter);

@@ -47,12 +47,20 @@ typedef struct {
 _Static_assert(sizeof(universal_hw_cfg_t) == CONFIG_HW_LEN, "hardware block must be 256 bytes");
 _Static_assert(offsetof(universal_hw_cfg_t, normal_mask) == 0x30, "normal mask offset");
 _Static_assert(offsetof(universal_hw_cfg_t, debounce_ms) == 0x52, "debounce offset");
+_Static_assert(offsetof(universal_hw_cfg_t, keys) == 0x00, "keys offset");
+_Static_assert(offsetof(universal_hw_cfg_t, layer) == 0x17, "layers offset");
+_Static_assert(offsetof(universal_hw_cfg_t, sda_pin) == 0x34, "OLED pins offset");
+_Static_assert(offsetof(universal_hw_cfg_t, rgb_pin) == 0x38, "RGB offset");
+_Static_assert(offsetof(universal_hw_cfg_t, extvcc_en_pin) == 0x3c, "EXTVCC offset");
+_Static_assert(offsetof(universal_hw_cfg_t, battery_mode) == 0x41, "battery mode offset");
+_Static_assert(offsetof(universal_hw_cfg_t, reserved) == 0x54, "hardware reserved offset");
 
 typedef struct {
     config_hdr_t header;
     universal_hw_cfg_t hw;
     uint8_t layout[CONFIG_LAYOUT_MAX];
 } universal_config_t;
+_Static_assert(sizeof(universal_config_t) == CONFIG_PAGE_SIZE, "config page must be 4096 bytes");
 
 uint32_t universal_crc32(const void *data, size_t length);
 void universal_hw_from_tx(universal_hw_cfg_t *dst, const tx_board_t *src,

@@ -26,7 +26,7 @@ test('JavaScript hardware page exactly matches the C-generated 4096-byte vector'
   for(let i=0;i<8;i++) hw[23+i]=0;
   hw[46]=1; hw[54]=0; hw[58]=3; hw[61]=0; hw[65]=0; hw[67]=0; hw[82]=5;
   const layout=new TextEncoder().encode('{"meta":{},"layout":{},"keys":[]}');
-  assert.deepEqual(makePage(hw,layout,0xffffffff),c);
+  assert.deepEqual(makePage(hw,layout,0xffffffff),new Uint8Array(c));
   assert.equal(crc32(new TextEncoder().encode('123456789')),0xcbf43926);
 });
 

@@ -4,6 +4,8 @@
 #include "nrf52840_bitfields.h"
 
 bool board_init(void);
+void board_safe_isolate(void);
+void board_probe(bool enable);
 uint32_t board_keys(void);
 void board_arm_wakeup(uint32_t raw,unsigned switches);
 unsigned board_switches(void);

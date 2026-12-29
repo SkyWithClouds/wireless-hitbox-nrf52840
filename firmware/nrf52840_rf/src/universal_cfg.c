@@ -1,5 +1,5 @@
 #include "universal_cfg.h"
-#include <stdio.h>
+
 #include <string.h>
 
 uint32_t universal_crc32(const void *data, size_t length)
@@ -84,12 +84,19 @@ bool universal_hw_to_tx(const universal_hw_cfg_t *s, tx_board_t *d)
     d->battery_pin = s->battery_pin;
     d->divider_num = s->battery_div_num;
     d->divider_den = s->battery_div_den;
+    d->rgb_max_ma = s->rgb_max_ma;
+    d->debounce_ms = s->debounce_ms;
+    d->deep_sleep_min = s->deep_sleep_min;
     return true;
 }
 
 static bool fail(char *error, size_t cap, const char *message)
 {
-    if (error && cap) snprintf(error, cap, "%s", message);
+    if (error && cap) {
+        size_t n = strlen(message);
+        if(n >= cap)n=cap-1;
+        memcpy(error,message,n);error[n]=0;
+    }
     return false;
 }
 
@@ -100,9 +107,16 @@ bool universal_hw_valid(const universal_hw_cfg_t *hw, uint64_t reset_mask,
     universal_hw_to_tx(hw, &board);
     uint64_t pins = 0;
     if (!board_valid(&board, &pins)) return fail(error, cap, "invalid or conflicting GPIO configuration");
-    if (pins & reset_mask) return fail(error, cap, "GPIO conflicts with active PSELRESET");
+    if(hw->lf_xtal>1 || hw->deep_sleep_min>120 || hw->oled_panel>1 ||
+       (hw->sda_pin<0 && hw->oled_addr) ||
+       (hw->rgb_max_ma && hw->rgb_max_ma<2*hw->rgb_count) ||
+       (hw->selector_mode==ANALOG_SELECTOR && !hw->normal_max_mv))
+        return fail(error,cap,"invalid peripheral parameters");
+    if((pins & (1ull<<13)) && hw->extvcc_en_pin!=13)
+        return fail(error,cap,"P0.13 is reserved for EXTVCC");
+    if (pins & (reset_mask | (1ull<<18))) return fail(error, cap, "GPIO conflicts with active PSELRESET");
     if (hw->lf_xtal && (pins & UINT64_C(3))) return fail(error, cap, "P0.00/P0.01 conflict with LF crystal");
-    if (hw->socd_mode > 2) return fail(error, cap, "invalid SOCD mode");
+    if (hw->socd_mode != 0) return fail(error, cap, "invalid SOCD mode");
     if (hw->debounce_ms < 1 || hw->debounce_ms > 10) return fail(error, cap, "debounce_ms must be 1..10");
     if (hw->rgb_max_ma > 120) return fail(error, cap, "rgb_max_ma must be <=120");
     if (hw->rgb_pixel_bytes != 3 && hw->rgb_pixel_bytes != 4)
@@ -125,17 +139,16 @@ bool universal_config_build(universal_config_t *dst, const universal_hw_cfg_t *h
     dst->header.layout_len = (uint16_t)length;
     dst->header.flags = 0;
     dst->header.magic = CONFIG_MAGIC;
-    dst->header.reserved[0] = 0;
     memcpy(&dst->hw, hw, sizeof(*hw));
     if (length) memcpy(dst->layout, layout, length);
-    dst->header.crc32_payload = universal_crc32(&dst->hw, sizeof(dst->hw) + length);
+    dst->header.crc32_payload = universal_crc32((uint8_t *)dst+32, sizeof(dst->hw) + length);
     return true;
 }
 
 bool universal_config_validate(const universal_config_t *cfg, size_t available,
                                uint64_t reset_mask, char *error, size_t cap)
 {
-    if (available < CONFIG_PAYLOAD_OFFSET) return fail(error, cap, "truncated config header");
+    if (available < CONFIG_PAGE_SIZE) return fail(error, cap, "truncated config header");
     const config_hdr_t *h = &cfg->header;
     if (h->magic != CONFIG_MAGIC || h->schema_ver != CONFIG_SCHEMA_VER ||
         h->hw_len != CONFIG_HW_LEN || h->flags != 0)
@@ -144,7 +157,7 @@ bool universal_config_validate(const universal_config_t *cfg, size_t available,
         return fail(error, cap, "invalid layout length");
     for (unsigned i = 0; i < sizeof(h->reserved); ++i)
         if (h->reserved[i]) return fail(error, cap, "reserved header bytes must be zero");
-    if (h->crc32_payload != universal_crc32(&cfg->hw, CONFIG_HW_LEN + h->layout_len))
+    if (h->crc32_payload != universal_crc32((const uint8_t *)cfg+32, CONFIG_HW_LEN + h->layout_len))
         return fail(error, cap, "config CRC-32 mismatch");
     const uint8_t *page = (const uint8_t *)cfg;
     for (size_t i = CONFIG_PAYLOAD_OFFSET + CONFIG_HW_LEN + h->layout_len; i < CONFIG_PAGE_SIZE; ++i)

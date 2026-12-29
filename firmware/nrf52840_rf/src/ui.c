@@ -1,4 +1,4 @@
-#ifndef ROLE_TX_INTEGRATED
+#if !defined(ROLE_TX_INTEGRATED) && !defined(ROLE_TX_UNIVERSAL)
 #error "The gated peripheral rail is exclusive to the TX image"
 #endif
 #include "tx_io.h"
@@ -11,6 +11,13 @@ static uint32_t power_time;
 static unsigned cursor,shown_mode=99,shown_battery=101,pixel_mode=99;
 static uint16_t pulses[MAX_PIXELS*32+1] __attribute__((aligned(4)));
 static uint32_t age(uint32_t t){return (NRF_RTC2->COUNTER-t)&RTC_MASK;}
+static void extvcc_disable(void)
+{
+#ifdef TX_UNIVERSAL
+    if(tx_board.extvcc_en_pin==P0(13)){gpio_output(tx_board.extvcc_en_pin,true);return;}
+#endif
+    gpio_output(tx_board.extvcc_en_pin,false);
+}
 static void panel_bus(bool on)
 {
     NRF_TWIM0->ENABLE=0;
@@ -76,7 +83,12 @@ static void pixels(bool black,enum tx_mode mode)
     int pin=tx_board.rgb_pin;
     uint8_t color[4]={0};
     if(!black)color[mode==NORMAL?0:mode==SPECIAL?2:1]=255;
+#ifdef TX_UNIVERSAL
+    limit_pixel_ma(color,tx_board.led_count,tx_board.pixel_bytes,
+                   tx_board.rgb_max_ma?tx_board.rgb_max_ma:120);
+#else
     limit_pixel(color,tx_board.led_count,tx_board.pixel_bytes);
+#endif
     unsigned n=0;
     for(unsigned i=0;i<tx_board.led_count;i++)
         for(unsigned c=0;c<tx_board.pixel_bytes;c++)
@@ -125,7 +137,7 @@ void ui_sleep(void)
         screen=false;
     }
     gpio_isolate(tx_board.sda_pin);gpio_isolate(tx_board.scl_pin);gpio_isolate(tx_board.rgb_pin);
-    gpio_output(tx_board.extvcc_en_pin,false);
+    extvcc_disable();
     powered=stable=strip=false;pixel_mode=99;
 }
 void ui_update(bool oled,bool rgb,enum tx_mode mode,unsigned battery)
@@ -135,7 +147,7 @@ void ui_update(bool oled,bool rgb,enum tx_mode mode,unsigned battery)
     oled=oled && tx_board.sda_pin!=PIN_NONE;rgb=rgb && tx_board.rgb_pin!=PIN_NONE;
     if(!oled && !rgb){
         if(powered)ui_sleep();
-        else gpio_output(tx_board.extvcc_en_pin,false);
+        else extvcc_disable();
         return;
     }
     if(!powered){

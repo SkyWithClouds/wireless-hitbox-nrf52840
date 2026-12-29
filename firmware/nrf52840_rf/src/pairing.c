@@ -25,6 +25,7 @@ void network_load(void)
     game_network=i<0?network_default:records[i].net;
 }
 
+#ifndef TX_UNIVERSAL
 static bool persist(uint32_t id)
 {
     slot_t records[2];
@@ -52,6 +53,50 @@ static bool persist(uint32_t id)
     return !memcmp(&game_network,&desired,sizeof(desired));
 }
 
+#else
+static bool persist_network(network_t desired)
+{
+    slot_t records[2];
+    int active=read_journal(records);
+    if(active>=0 && !memcmp(&records[active].net,&desired,sizeof(desired)))return true;
+    slot_t record=make_slot(desired,active<0?1:records[active].generation+1);
+    volatile uint32_t *dst=pages[active==0?1:0];
+    uint32_t words[sizeof(record)/4];
+    memcpy(words,&record,sizeof(words));
+    NRF_NVMC->CONFIG=NVMC_CONFIG_WEN_Een;
+    while(!NRF_NVMC->READY){}
+    NRF_NVMC->ERASEPAGE=(uintptr_t)dst;
+    while(!NRF_NVMC->READY){}
+    NRF_NVMC->CONFIG=NVMC_CONFIG_WEN_Wen;
+    while(!NRF_NVMC->READY){}
+    for(unsigned i=1;i<sizeof(words)/4;i++){
+        dst[i]=words[i];while(!NRF_NVMC->READY){}
+    }
+    dst[0]=words[0];while(!NRF_NVMC->READY){} // commit marker last
+    NRF_NVMC->CONFIG=NVMC_CONFIG_WEN_Ren;
+    while(!NRF_NVMC->READY){}
+    __DSB();
+    network_load();
+    return !memcmp(&game_network,&desired,sizeof(desired));
+}
+
+bool network_configure(network_t net)
+{
+    const uint8_t *ch=net.channel;
+    if(!valid_id(net.base) || ch[0]>80 || ch[1]>80 || ch[2]>80 ||
+       ch[0]==ch[1] || ch[0]==ch[2] || ch[1]==ch[2]) return false;
+    return persist_network(net);
+}
+
+uint32_t network_generation(void)
+{
+    slot_t records[2];
+    int active=read_journal(records);
+    return active<0?0:records[active].generation;
+}
+
+static bool persist(uint32_t id){return network_configure(network_for(id));}
+#endif
 static uint32_t micros3(void){NRF_TIMER3->TASKS_CAPTURE[0]=1;return NRF_TIMER3->CC[0];}
 static void delay_us(unsigned us){uint32_t t=micros3();while(micros3()-t<us){}}
 static uint32_t entropy(void)
@@ -110,7 +155,7 @@ void pair_window(bool transmitter)
     unsigned op=HELLO;
     uint32_t start=micros3();
     while(micros3()-start<20000000u){
-#ifdef ROLE_TX_INTEGRATED
+#if defined(ROLE_TX_INTEGRATED) || defined(ROLE_TX_UNIVERSAL)
         extern bool tx_pair_allowed(void);
         if(!tx_pair_allowed())break;
 #endif
@@ -120,7 +165,7 @@ void pair_window(bool transmitter)
         unsigned reply=transmitter?tx_step(&session,m):rx_step(&session,m,proposal);
         if(!reply)continue;
         if((!transmitter && reply==STORED) || (transmitter && reply==FINISH)){
-#ifdef ROLE_TX_INTEGRATED
+#if defined(ROLE_TX_INTEGRATED) || defined(ROLE_TX_UNIVERSAL)
             if(!tx_pair_allowed())break;
 #endif
             if(!session.committed && !persist(session.id))break;
