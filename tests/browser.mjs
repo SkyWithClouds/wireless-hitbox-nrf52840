@@ -14,7 +14,7 @@ try{
  await page.waitForSelector('.key');
  assert.equal(await page.locator('.key').count(),19);
  await page.screenshot({path:'evidence/20cm.png',fullPage:true});
- await page.locator('[data-slot="18"]').click();
+ await page.locator('[data-slot="18"] rect').click();
  assert.equal(await page.inputValue('[data-key=action]'),'F1');
  await page.selectOption('[data-key=gpio]','P1.11');
  assert.match(await page.innerText('#errors'),/冲突/);

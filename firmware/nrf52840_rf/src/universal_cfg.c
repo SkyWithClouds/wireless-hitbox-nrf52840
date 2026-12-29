@@ -84,9 +84,11 @@ bool universal_hw_to_tx(const universal_hw_cfg_t *s, tx_board_t *d)
     d->battery_pin = s->battery_pin;
     d->divider_num = s->battery_div_num;
     d->divider_den = s->battery_div_den;
+#ifdef TX_UNIVERSAL
     d->rgb_max_ma = s->rgb_max_ma;
     d->debounce_ms = s->debounce_ms;
     d->deep_sleep_min = s->deep_sleep_min;
+#endif
     return true;
 }
 
