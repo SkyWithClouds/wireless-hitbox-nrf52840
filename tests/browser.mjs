@@ -21,16 +21,16 @@ try {
   await copyFile('dist/web-configurator/hitbox-configurator-offline.html', file);
   const standalone = pathToFileURL(file).href;
   const requests = [];
-  page.on('request', request => {
+  page.on('request', (request) => {
     if (!request.url().startsWith('blob:')) requests.push(request.url());
   });
   await page.goto(standalone);
   page.setDefaultTimeout(5000);
   await page.waitForSelector('.key');
-  assert.equal(await page.evaluate(()=>getComputedStyle(document.body).backgroundColor),'rgb(11, 16, 22)');
-  assert.equal(await page.locator('script[src],link[rel=stylesheet]').count(),0);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(11, 16, 22)');
+  assert.equal(await page.locator('script[src],link[rel=stylesheet]').count(), 0);
   assert.equal(await page.locator('.key').count(), 19);
-  await mkdir('dist/configured',{recursive:true});
+  await mkdir('dist/configured', { recursive: true });
   const app = await readFile('dist/v2_tx_nrf52840_universal/v2_tx_nrf52840_universal.bin');
   const blocks = Math.ceil(app.length / 256);
   for (const other of ['v2_rx_nrf52840_bridge', 'v2_tx_nrf52840']) {
@@ -38,31 +38,36 @@ try {
     assert.throws(() => checkUniversalBin(raw), /标识/);
   }
   async function exportPreset(name) {
-    const collidingPins = await page.locator('.pin-label').evaluateAll(labels => {
-      const boxes = labels.map(el => el.getBoundingClientRect());
-      return boxes.some((a, i) => boxes.slice(i+1).some(b =>
-        a.right > b.left && b.right > a.left && a.top < b.bottom && b.top < a.bottom));
+    const collidingPins = await page.locator('.pin-label').evaluateAll((labels) => {
+      const boxes = labels.map((el) => el.getBoundingClientRect());
+      return boxes.some((a, i) =>
+        boxes
+          .slice(i + 1)
+          .some((b) => a.right > b.left && b.right > a.left && a.top < b.bottom && b.top < a.bottom),
+      );
     });
     assert.equal(collidingPins, false, name + ' pin labels overlap');
     await page.click('[data-tab=device]');
-    const [download] = await Promise.all([page.waitForEvent('download'),page.click('#download-uf2')]);
+    const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download-uf2')]);
     const raw = await readFile(await download.path());
     const rows = inspectUF2(raw);
-    assert.equal(rows.length,blocks+32);
-    const payload = Buffer.concat(rows.map((row,i)=>{
-      assert.equal(row.address,i<blocks?0x26000+i*256:0xe9000+(i-blocks)*256);
-      assert.equal(row.size,256);
-      assert.equal(row.family,0xada52840);
-      assert.equal(row.number,i);
-      assert.equal(row.total,rows.length);
-      assert.equal(raw.readUInt32LE(i*512+8),0x2000);
-      return raw.subarray(i*512+32,i*512+288);
-    }));
-    assert.deepEqual(payload.subarray(0,app.length),app);
-    assert.ok(payload.subarray(app.length,blocks*256).every(x=>x===255));
-    assert.deepEqual(payload.subarray(-8192,-4096),await readFile('build/'+name+'.bin'));
-    assert.ok(payload.subarray(-4096).every(x=>x===255));
-    await writeFile('dist/configured/'+name+'_configured.uf2',raw);
+    assert.equal(rows.length, blocks + 32);
+    const payload = Buffer.concat(
+      rows.map((row, i) => {
+        assert.equal(row.address, i < blocks ? 0x26000 + i * 256 : 0xe9000 + (i - blocks) * 256);
+        assert.equal(row.size, 256);
+        assert.equal(row.family, 0xada52840);
+        assert.equal(row.number, i);
+        assert.equal(row.total, rows.length);
+        assert.equal(raw.readUInt32LE(i * 512 + 8), 0x2000);
+        return raw.subarray(i * 512 + 32, i * 512 + 288);
+      }),
+    );
+    assert.deepEqual(payload.subarray(0, app.length), app);
+    assert.ok(payload.subarray(app.length, blocks * 256).every((x) => x === 255));
+    assert.deepEqual(payload.subarray(-8192, -4096), await readFile('build/' + name + '.bin'));
+    assert.ok(payload.subarray(-4096).every((x) => x === 255));
+    await writeFile('dist/configured/' + name + '_configured.uf2', raw);
   }
   await page.screenshot({ path: 'evidence/20cm.png', fullPage: true });
   await exportPreset('20cm_nrf');
@@ -82,11 +87,14 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: 'evidence/mobile.png', fullPage: true });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  await page.setViewportSize({width:1440, height:960});
-  await page.setInputFiles('#file','profiles/20cm_nrf.json');
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.setInputFiles('#file', 'profiles/20cm_nrf.json');
   await page.waitForSelector('[data-slot="18"]');
-  const [json] = await Promise.all([page.waitForEvent('download'),page.click('#export')]);
-  assert.deepEqual(JSON.parse(await readFile(await json.path())),JSON.parse(await readFile('profiles/20cm_nrf.json')));
+  const [json] = await Promise.all([page.waitForEvent('download'), page.click('#export')]);
+  assert.deepEqual(
+    JSON.parse(await readFile(await json.path())),
+    JSON.parse(await readFile('profiles/20cm_nrf.json')),
+  );
   await exerciseDevice(page);
   assert.deepEqual(requests, [standalone]);
   assert.deepEqual(errors, []);
@@ -103,50 +111,61 @@ async function exerciseDevice(page) {
   let samples = 0;
   try {
     await page.exposeFunction('transferHid', async (id, bytes) => {
-      assert.equal(id,0);
-      assert.equal(bytes.length,64);
+      assert.equal(id, 0);
+      assert.equal(bytes.length, 64);
       device.stdin.write(Buffer.from(bytes));
       const frame = (await reports.next()).value;
-      assert.equal(frame.length,64);
+      assert.equal(frame.length, 64);
       if (bytes[0] === 4 && bytes[6] && ++samples >= 4) frame[10] &= ~(1 << 7);
       return Array.from(frame);
     });
     await page.evaluate(() => {
       const fake = Object.assign(new EventTarget(), {
         productName: 'Simulated Universal Hitbox TX',
-        async open() { this.opened = true; },
-        async close() { this.opened = false; },
+        async open() {
+          this.opened = true;
+        },
+        async close() {
+          this.opened = false;
+        },
         async sendReport(id, report) {
           const reply = Uint8Array.from(await window.transferHid(id, Array.from(report)));
-          this.dispatchEvent(Object.assign(new Event('inputreport'), {
-            reportId: 0, data: new DataView(reply.buffer),
-          }));
+          this.dispatchEvent(
+            Object.assign(new Event('inputreport'), {
+              reportId: 0,
+              data: new DataView(reply.buffer),
+            }),
+          );
         },
       });
-      Object.defineProperty(navigator, 'hid', {value: {
-        requestDevice: async ({filters}) => filters[0].usagePage === 0xff00 ? [fake] : [],
-      }});
+      Object.defineProperty(navigator, 'hid', {
+        value: {
+          requestDevice: async ({ filters }) => (filters[0].usagePage === 0xff00 ? [fake] : []),
+        },
+      });
     });
-    page.on('dialog', dialog => dialog.accept());
+    page.on('dialog', (dialog) => dialog.accept());
     await page.click('#connect');
-    await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('安全未配置'));
+    await page.locator('#toast').filter({ hasText: '安全未配置' }).waitFor({ state: 'attached' });
     await page.click('[data-slot="18"] rect');
     await page.click('#capture');
-    await page.waitForFunction(() => document.querySelector('[data-key=gpio]').value === 'P0.07');
+    await page.locator('[data-slot="18"] .pin-label').filter({ hasText: 'P0.07' }).waitFor();
+    assert.equal(await page.inputValue('[data-key=gpio]'), 'P0.07');
     assert.ok(samples >= 5);
     await page.waitForSelector('.key.pressed[data-slot="18"]');
     await page.click('[data-tab=device]');
     await page.click('#monitor');
     await page.click('#save-device');
-    await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('逐字节回读完成'));
+    await page.locator('#toast').filter({ hasText: '逐字节回读完成' }).waitFor({ state: 'attached' });
     await page.click('[data-preset="promicro_17key.json"]');
     await page.click('#read-device');
     await page.waitForSelector('[data-slot="18"]');
     assert.equal(await page.textContent('[data-slot="18"] .pin-label'), 'P0.07');
     await page.click('#erase');
-    await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('已擦除'));
+    await page.locator('#toast').filter({ hasText: '已擦除' }).waitFor({ state: 'attached' });
     await page.click('#connect');
-    assert.equal(await page.innerText('#status-text'),'设备未连接');
+    await page.locator('#status-text').filter({ hasText: '设备未连接' }).waitFor();
+    assert.equal(await page.innerText('#status-text'), '设备未连接');
     console.log('Browser / simulated HID / C: capture, highlight, write, read and erase passed');
   } finally {
     device.stdin.end();

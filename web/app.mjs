@@ -104,8 +104,7 @@ function drawEditor() {
     else if (name === 'lf_xtal') value = String(h.lf_xtal);
     else if (name === 'extvcc_en') value = h.extvcc_en || 'null';
     else if (name === 'selector') value = h.selector.mode;
-    else if (['lock_pin', 'special_pin', 'mode_ain_pin'].includes(name))
-      value = h.selector[name] || 'null';
+    else if (['lock_pin', 'special_pin', 'mode_ain_pin'].includes(name)) value = h.selector[name] || 'null';
     else if (name.endsWith('_mv')) value = h.selector[name];
     else if (name === 'oled') value = String(h.oled.enabled);
     else if (name === 'panel') value = h.oled.panel;
@@ -195,18 +194,8 @@ function configBytes() {
 function connectState(connected) {
   $('#status-dot').classList.toggle('online', connected);
   $('#status-text').textContent = connected ? 'WebHID 已连接' : '设备未连接';
-  $('#device-name').textContent = connected
-    ? hid.device.productName || 'nRF52840 Universal TX'
-    : '尚未连接';
-  for (const id of [
-    'monitor',
-    'save-device',
-    'read-device',
-    'reboot',
-    'erase',
-    'radio-read',
-    'radio-save',
-  ])
+  $('#device-name').textContent = connected ? hid.device.productName || 'nRF52840 Universal TX' : '尚未连接';
+  for (const id of ['monitor', 'save-device', 'read-device', 'reboot', 'erase', 'radio-read', 'radio-save'])
     $(`#${id}`).disabled = !connected;
 }
 let timer,
@@ -269,10 +258,10 @@ async function poll() {
       data[11] +
       '%';
     // First report precedes enabling weak pulls. Ignore it while inputs settle.
-    if (capturing && lastRaw===null) {
-      lastRaw=0n;
-    } else if(capturing && lastRaw===0n){
-      lastRaw=raw;
+    if (capturing && lastRaw === null) {
+      lastRaw = 0n;
+    } else if (capturing && lastRaw === 0n) {
+      lastRaw = raw;
     } else if (capturing && lastRaw !== null && selected >= 0) {
       const falling = lastRaw & ~raw;
       if (falling && (falling & (falling - 1n)) === 0n) {
@@ -566,7 +555,7 @@ deviceAction('radio-save', async () => {
 });
 $('#bin-file').onchange = async (e) => {
   if (e.target.files[0]) await importBin(e.target.files[0]);
-  e.target.value = "";
+  e.target.value = '';
 };
 $('#download-uf2').onclick = async () => {
   try {

@@ -23,13 +23,17 @@ for (const name of modules) {
 const template = await readFile(resolve(root, 'web/index.html'), 'utf8');
 const css = await readFile(resolve(root, 'web/style.css'), 'utf8');
 const html = template
-  .replace('<head>', `<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`)
+  .replace(
+    '<head>',
+    `<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`,
+  )
   .replace(/<link rel="stylesheet" href="style\.css"\s*\/?>/, `<style>${css}</style>`)
   .replace(
     '<script type="module" src="app.mjs"></script>',
     () =>
       `<script type="module">globalThis.__hitboxSchema=${schema};globalThis.__hitboxPresets=${JSON.stringify(presets)};globalThis.__hitboxBin=Uint8Array.from(atob('${bin.toString('base64')}'),c=>c.charCodeAt(0));\n${pieces.join('\n')}</script>`,
   );
-if (!html.includes('__hitboxBin=') || html.includes('href="style.css"')) throw Error('Incomplete offline bundle');
+if (!html.includes('__hitboxBin=') || html.includes('href="style.css"'))
+  throw Error('Incomplete offline bundle');
 await writeFile(resolve(out, 'hitbox-configurator-offline.html'), html);
 console.log(`Packaged standalone offline configurator in ${out}`);

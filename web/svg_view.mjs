@@ -71,7 +71,11 @@ export function renderBoard(svg, profile, { selected = -1, pressed = 0, select =
     const extent = key.shape === 'circle' ? key.d : key.h;
     const small = make('text', {
       x: key.x,
-      y: inside ? key.y + 4 : (key.y + extent / 2 + 3 >= height ? key.y - extent / 2 - 1 : key.y + extent / 2 + 3),
+      y: inside
+        ? key.y + 4
+        : key.y + extent / 2 + 3 >= height
+          ? key.y - extent / 2 - 1
+          : key.y + extent / 2 + 3,
       ...(inside ? { style: 'font-size:2.65px' } : {}),
       'text-anchor': 'middle',
       class: 'pin-label',
