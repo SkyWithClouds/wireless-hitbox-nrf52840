@@ -138,9 +138,9 @@ static void test_no_socd_and_debounce(void)
     }
 
     /* The runtime SOCD filter cancels opposite pairs; the diagnostic report must not. */
-    assert(hitbox_report_buttons(UINT32_C(0x3), false) == 0u);
-    assert(hitbox_report_buttons(UINT32_C(0xC), false) == 0u);
-    assert(hitbox_report_buttons(UINT32_C(0xF), false) == 0u);
+    assert(hb_clean(UINT32_C(0x3), false) == 0u);
+    assert(hb_clean(UINT32_C(0xC), false) == 0u);
+    assert(hb_clean(UINT32_C(0xF), false) == 0u);
 
     /* 5 ms eager debounce on the same snapshot path, crossing the uint32_t wrap. */
     hb_keys_t k = {0};
@@ -190,7 +190,7 @@ static void test_20cm_board_config(void)
             wired |= UINT32_C(1) << i;
         }
     }
-    assert(KEY_COUNT == USB_DIAG_BUTTON_COUNT);
+    assert((unsigned)KEY_COUNT == (unsigned)USB_DIAG_BUTTON_COUNT);
     assert(wired == UINT32_C(0x1CFFFF));
     assert(wired == tx_board.normal_mask);
 }
