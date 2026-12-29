@@ -1,167 +1,266 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
-import {fileURLToPath} from 'node:url';
-import {dirname,resolve} from 'node:path';
-import {validateProfile,encodeHardware,layoutMetadata} from '../web/schema.mjs';
-import {makePage,completeUF2,inspectUF2,crc32} from '../web/uf2_pack.mjs';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+import { validateProfile, encodeHardware, layoutMetadata } from '../web/schema.mjs';
+import { makePage, completeUF2, inspectUF2, crc32 } from '../web/uf2_pack.mjs';
 
-const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
-const profiles=[];
-for(const name of ['20cm_nrf.json','promicro_17key.json']) profiles.push(JSON.parse(await readFile(resolve(root,'profiles',name),'utf8')));
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const profiles = [];
+for (const name of ['20cm_nrf.json', 'promicro_17key.json'])
+  profiles.push(JSON.parse(await readFile(resolve(root, 'profiles', name), 'utf8')));
 
-test('built-in profiles pass shared hardware validation and retain required dimensions',()=>{
-  assert.deepEqual(profiles.map(p=>p.keys.length),[19,17]);
-  assert.equal(profiles[0].layout.board.width,200); assert.equal(profiles[0].layout.board.height,100);
-  for(const profile of profiles) assert.deepEqual(validateProfile(profile),[]);
+test('built-in profiles pass shared hardware validation and retain required dimensions', () => {
+  assert.deepEqual(
+    profiles.map((p) => p.keys.length),
+    [19, 17],
+  );
+  assert.equal(profiles[0].layout.board.width, 200);
+  assert.equal(profiles[0].layout.board.height, 100);
+  for (const profile of profiles) assert.deepEqual(validateProfile(profile), []);
 });
 
-test('JavaScript hardware page exactly matches the C-generated 4096-byte vector',async()=>{
-  const path=process.env.C_VECTOR_PATH || process.argv.find(x=>x.startsWith('--c-vector='))?.slice('--c-vector='.length);
-  assert.ok(path,'run CTest first and pass --c-vector=<path>');
-  const c=await readFile(path); assert.equal(c.length,4096);
-  const hw=new Uint8Array(256); hw.fill(0);
-  for(let i=0;i<23;i++) hw[i]=255;
-  for(const offset of [52,53,56,60,62,63,64,66]) hw[offset]=255;
-  for(let i=0;i<8;i++) hw[23+i]=0;
-  hw[46]=1; hw[54]=0; hw[58]=3; hw[61]=0; hw[65]=0; hw[67]=0; hw[82]=5;
-  const layout=new TextEncoder().encode('{"meta":{},"layout":{},"keys":[]}');
-  assert.deepEqual(makePage(hw,layout,0xffffffff),new Uint8Array(c));
-  assert.equal(crc32(new TextEncoder().encode('123456789')),0xcbf43926);
+test('JavaScript hardware page exactly matches the C-generated 4096-byte vector', async () => {
+  const path =
+    process.env.C_VECTOR_PATH ||
+    process.argv.find((x) => x.startsWith('--c-vector='))?.slice('--c-vector='.length);
+  assert.ok(path, 'run CTest first and pass --c-vector=<path>');
+  const c = await readFile(path);
+  assert.equal(c.length, 4096);
+  const hw = new Uint8Array(256);
+  hw.fill(0);
+  for (let i = 0; i < 23; i++) hw[i] = 255;
+  for (const offset of [52, 53, 56, 60, 62, 63, 64, 66]) hw[offset] = 255;
+  for (let i = 0; i < 8; i++) hw[23 + i] = 0;
+  hw[46] = 1;
+  hw[54] = 0;
+  hw[58] = 3;
+  hw[61] = 0;
+  hw[65] = 0;
+  hw[67] = 0;
+  hw[82] = 5;
+  const layout = new TextEncoder().encode('{"meta":{},"layout":{},"keys":[]}');
+  assert.deepEqual(makePage(hw, layout, 0xffffffff), new Uint8Array(c));
+  assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
 });
 
-test('offline UF2 includes the application, configured Slot A and erased Slot B',()=>{
-  const hw=encodeHardware(profiles[0]), layout=layoutMetadata(profiles[0]);
-  const app=new Uint8Array(513); app.set([0,0,4,0x20,1,0x60,2,0]);
-  const uf2=completeUF2(app,hw,layout), blocks=inspectUF2(uf2);
-  assert.equal(blocks.length,Math.ceil(app.length/256)+32);
-  assert.equal(blocks[0].address,0x26000);
-  assert.ok(blocks.some(b=>b.address===0xe9000));
-  assert.ok(blocks.some(b=>b.address===0xea000));
-  assert.ok(blocks.every(b=>b.family===0xada52840&&b.size===256&&b.total===blocks.length));
-  const slotA=new DataView(uf2.buffer,uf2.byteOffset+blocks.findIndex(b=>b.address===0xe9000)*512,512);
-  assert.equal(slotA.getUint32(32,true),0x31434248);
-  const slotBIndex=blocks.findIndex(b=>b.address===0xea000);
-  assert.ok(uf2.subarray(slotBIndex*512+32,slotBIndex*512+288).every(b=>b===0xff));
-  assert.throws(()=>completeUF2(new Uint8Array(0xc3001),hw,layout));
-});
-
-test('duplicate GPIO and illegal AIN assignments are rejected with field paths',()=>{
-  const p=structuredClone(profiles[0]); p.keys[1].gpio=p.keys[0].gpio;
-  assert.ok(validateProfile(p).some(e=>e.path==='keys[1].gpio'&&e.message.includes('冲突')));
-  const q=structuredClone(profiles[1]); q.hardware.selector.mode_ain_pin='P0.06';
-  assert.ok(validateProfile(q).some(e=>e.path==='hardware.selector.mode_ain_pin'));
-});
-
-import {decodeProfile} from '../web/schema.mjs';
-import {HitboxHID} from '../web/webhid.mjs';
-import {execFileSync} from 'node:child_process';
-import {writeFile} from 'node:fs/promises';
-for(const [i,name] of ['20cm_nrf','promicro'].entries()){
- test(name+' compiled pinout, JSON, binary readback and full UF2',async()=>{
-   const profile=profiles[i],hw=encodeHardware(profile),layout=layoutMetadata(profile);
-   const file=resolve(root,'build',name);
-   await writeFile(file+'.json',layout);
-   execFileSync(resolve(root,'build','vector_'+name),[file+'.json',file+'.bin']);
-   const page=makePage(hw,layout);
-   assert.deepEqual(page,new Uint8Array(await readFile(file+'.bin')));
-   const decoded=decodeProfile(page.slice(32,288+layout.length));
-   assert.deepEqual(validateProfile(decoded),[]);
-   assert.deepEqual(encodeHardware(decoded),hw);
-   assert.deepEqual(layoutMetadata(decoded),layout);
-   const app=new Uint8Array(513);app.set([0,0,4,32,1,96,2,0]);
-   const bytes=completeUF2(app,hw,layout),v=new DataView(bytes.buffer);
-   for(let b=0;b<35;b++){
-     const offset=b*512;
-     const address=b<3?0x26000+b*256:0xe9000+(b-3)*256;
-     assert.deepEqual(Array.from({length:8},(_,k)=>v.getUint32(offset+4*k,true)),
-       [0xa324655,0x9e5d5157,0x2000,address,256,b,35,0xada52840]);
-     assert.equal(v.getUint32(offset+508,true),0xab16f30);
-     const expected=new Uint8Array(256).fill(255);
-     if(b<3)expected.set(app.slice(b*256,b*256+256));
-     else if(b<19)expected.set(page.slice((b-3)*256,(b-2)*256));
-     assert.deepEqual(bytes.slice(offset+32,offset+288),expected);
-   }
- });
+function mockApplication(size = 513) {
+  const app = new Uint8Array(size);
+  app.set([0, 0, 4, 0x20, 1, 0x60, 2, 0]);
+  app.set(new TextEncoder().encode('HBUTXV01'), 0x100);
+  new DataView(app.buffer).setUint32(0x108, size, true);
+  return app;
 }
-test('profile safety, geometry, Unicode limit and unassigned switches',()=>{
- for(const change of [
-   p=>p.keys[0].gpio='P0.32',p=>p.keys[0].gpio='P0.18',p=>p.keys[0].gpio='P0.00',
-   p=>p.keys[0].action='DOWN',p=>delete p.keys[0].d,p=>p.hardware.oled.enabled=true,
-   p=>p.hardware.defaults.socd='last_win',p=>p.hardware.defaults.debounce_ms=0,
-   p=>p.hardware.rgb.max_ma=121,p=>p.meta.extra='中'.repeat(1200),
-   p=>p.hardware.battery={mode:'external_ain',pin:'P0.07'},
-   p=>p.hardware.selector.mode='gpio',p=>p.keys={},p=>p.hardware=null
- ]){
-   const p=structuredClone(profiles[0]);change(p);
-   assert.ok(validateProfile(p).length);assert.throws(()=>encodeHardware(p));
- }
- const p=structuredClone(profiles[0]);p.keys[0].gpio=null;
- const data=Uint8Array.of(...encodeHardware(p),...layoutMetadata(p));
- assert.equal(decodeProfile(data).keys[0].gpio,null);
- assert.ok(validateProfile(p,1n<<47n).length);
- assert.throws(()=>completeUF2(new Uint8Array(8),encodeHardware(p),layoutMetadata(p)));
- assert.equal(makePage(encodeHardware(p),new Uint8Array(3808)).length,4096);
- assert.throws(()=>makePage(encodeHardware(p),new Uint8Array(3809)));
-});
-test('WebHID host validates sequence, report ID, lengths, generation and changed layout size',async()=>{
- const host=new HitboxHID();
- let staged,expected,active,corrupt=false;
- host.device={opened:true,async sendReport(id,b){
-   assert.equal(id,0);assert.equal(b.length,64);
-   const v=new DataView(b.buffer);
-   const p=b.slice(6,6+v.getUint16(4,true)),result=new Uint8Array(64),r=new DataView(result.buffer);
-   result.set([b[0]|128,b[1]]);
-   switch(b[0]){
-   case 1: result[4]=33;result[9]=1;result[11]=1;result[12]=9;result[17]=1;r.setUint16(18,active.length-256,true);result[21]=16;break;
-   case 2:result[4]=p[2];result.set(active.slice(v.getUint16(6,true),v.getUint16(6,true)+p[2]),6);break;
-   case 3:
-    if(p[0]===0){staged=new Uint8Array(v.getUint16(7,true));expected=v.getUint32(9,true);}
-    if(p[0]===1){assert.equal(p.length,p[3]+4);staged.set(p.slice(4),v.getUint16(7,true));}
-    if(p[0]===2){assert.equal(crc32(staged),expected);active=staged;if(corrupt)active[42]^=1;result[4]=4;result[6]=9;}
-    break;
-   default:throw Error('unexpected');
-   }
-   result[1]^=1;host.input({reportId:0,data:r});result[1]^=1;
-   host.input({reportId:0,data:r});
- }};
- host.seq=255;
- for(const p of profiles)await host.writeConfig(Uint8Array.of(...encodeHardware(p),...layoutMetadata(p)));
- corrupt=true;await assert.rejects(host.writeConfig(new Uint8Array(4064)),/回读/);
+
+test('offline UF2 includes the application, configured Slot A and erased Slot B', () => {
+  const hw = encodeHardware(profiles[0]),
+    layout = layoutMetadata(profiles[0]);
+  const app = mockApplication();
+  const uf2 = completeUF2(app, hw, layout),
+    blocks = inspectUF2(uf2);
+  assert.equal(blocks.length, Math.ceil(app.length / 256) + 32);
+  assert.equal(blocks[0].address, 0x26000);
+  assert.ok(blocks.some((b) => b.address === 0xe9000));
+  assert.ok(blocks.some((b) => b.address === 0xea000));
+  assert.ok(blocks.every((b) => b.family === 0xada52840 && b.size === 256 && b.total === blocks.length));
+  const slotA = new DataView(
+    uf2.buffer,
+    uf2.byteOffset + blocks.findIndex((b) => b.address === 0xe9000) * 512,
+    512,
+  );
+  assert.equal(slotA.getUint32(32, true), 0x31434248);
+  const slotBIndex = blocks.findIndex((b) => b.address === 0xea000);
+  assert.ok(uf2.subarray(slotBIndex * 512 + 32, slotBIndex * 512 + 288).every((b) => b === 0xff));
+  assert.throws(() => completeUF2(new Uint8Array(0xc3001), hw, layout));
+  assert.throws(() => completeUF2(mockApplication(0xc3001), hw, layout), /边界/);
+  assert.throws(() => completeUF2(app.slice(0, -1), hw, layout), /长度/);
+  app[0x100] ^= 1;
+  assert.throws(() => completeUF2(app, hw, layout), /标识/);
 });
 
-import {spawn} from 'node:child_process';
-test('production JS host against compiled C HID commands 01 through 07',async()=>{
- const child=spawn(resolve(root,'build/journal_test'),['--hid']);
- const host=new HitboxHID();
- child.stdout.on('data',buffer=>{
-   assert.equal(buffer.length,64);
-   host.input({reportId:0,data:new DataView(buffer.buffer,buffer.byteOffset,64)});
- });
- host.device={opened:true,async sendReport(id,b){assert.equal(id,0);child.stdin.write(b);}};
- try{
-   assert.equal((await host.refresh())[5],0);
-   await assert.rejects(host.readConfig(),/尚未配置/);
-   await assert.rejects(host.command(3,Uint8Array.of(2),4),/设备忙/);
-   await assert.rejects(host.command(5,Uint8Array.of(0,0,0,0)),/长度/);
-   await assert.rejects(host.command(6,Uint8Array.of(1)),/长度/);
-   await assert.rejects(host.command(8),/未知命令/);
-   const monitor=await host.monitor(true);
-   assert.equal(monitor[2],4);assert.equal(monitor[11],87);
-   await host.monitor(false);
-   for(const p of profiles){
-     const data=Uint8Array.of(...encodeHardware(p),...layoutMetadata(p));
-     await host.writeConfig(data);
-     assert.deepEqual(await host.readConfig(),data);
-     const invalid=data.slice();invalid[0]=invalid[1];
-     await assert.rejects(host.writeConfig(invalid),/硬件/);
-     assert.deepEqual(await host.readConfig(),data);
-   }
-   const network=await host.radioWrite('12345678','9a',[4,42,72]);
-   assert.deepEqual([...network.slice(0,8)],[120,86,52,18,154,4,42,72]);
-   const auto=await host.radioWrite('12345679');
-   await host.erase();
-   assert.deepEqual(await host.radioRead(),auto);
-   await host.rebootUF2();
- }finally{child.stdin.end();child.kill();}
+test('duplicate GPIO and illegal AIN assignments are rejected with field paths', () => {
+  const p = structuredClone(profiles[0]);
+  p.keys[1].gpio = p.keys[0].gpio;
+  assert.ok(validateProfile(p).some((e) => e.path === 'keys[1].gpio' && e.message.includes('冲突')));
+  const q = structuredClone(profiles[1]);
+  q.hardware.selector.mode_ain_pin = 'P0.06';
+  assert.ok(validateProfile(q).some((e) => e.path === 'hardware.selector.mode_ain_pin'));
+});
+
+import { decodeProfile } from '../web/schema.mjs';
+import { HitboxHID } from '../web/webhid.mjs';
+import { execFileSync } from 'node:child_process';
+import { writeFile } from 'node:fs/promises';
+for (const [i, name] of ['20cm_nrf', 'promicro'].entries()) {
+  test(name + ' compiled pinout, JSON, binary readback and full UF2', async () => {
+    const profile = profiles[i],
+      hw = encodeHardware(profile),
+      layout = layoutMetadata(profile);
+    const file = resolve(root, 'build', name);
+    await writeFile(file + '.json', layout);
+    execFileSync(resolve(root, 'build', 'vector_' + name), [file + '.json', file + '.bin']);
+    const page = makePage(hw, layout);
+    assert.deepEqual(page, new Uint8Array(await readFile(file + '.bin')));
+    const decoded = decodeProfile(page.slice(32, 288 + layout.length));
+    assert.deepEqual(validateProfile(decoded), []);
+    assert.deepEqual(encodeHardware(decoded), hw);
+    assert.deepEqual(layoutMetadata(decoded), layout);
+    const app = mockApplication();
+    const bytes = completeUF2(app, hw, layout),
+      v = new DataView(bytes.buffer);
+    for (let b = 0; b < 35; b++) {
+      const offset = b * 512;
+      const address = b < 3 ? 0x26000 + b * 256 : 0xe9000 + (b - 3) * 256;
+      assert.deepEqual(
+        Array.from({ length: 8 }, (_, k) => v.getUint32(offset + 4 * k, true)),
+        [0xa324655, 0x9e5d5157, 0x2000, address, 256, b, 35, 0xada52840],
+      );
+      assert.equal(v.getUint32(offset + 508, true), 0xab16f30);
+      const expected = new Uint8Array(256).fill(255);
+      if (b < 3) expected.set(app.slice(b * 256, b * 256 + 256));
+      else if (b < 19) expected.set(page.slice((b - 3) * 256, (b - 2) * 256));
+      assert.deepEqual(bytes.slice(offset + 32, offset + 288), expected);
+    }
+  });
+}
+test('profile safety, geometry, Unicode limit and unassigned switches', () => {
+  for (const change of [
+    (p) => (p.keys[0].gpio = 'P0.32'),
+    (p) => (p.keys[0].gpio = 'P0.18'),
+    (p) => (p.keys[0].gpio = 'P0.00'),
+    (p) => (p.keys[0].action = 'DOWN'),
+    (p) => delete p.keys[0].d,
+    (p) => (p.hardware.oled.enabled = true),
+    (p) => (p.hardware.defaults.socd = 'last_win'),
+    (p) => (p.hardware.defaults.debounce_ms = 0),
+    (p) => (p.hardware.rgb.max_ma = 121),
+    (p) => (p.meta.extra = '中'.repeat(1200)),
+    (p) => (p.hardware.battery = { mode: 'external_ain', pin: 'P0.07' }),
+    (p) => (p.hardware.selector.mode = 'gpio'),
+    (p) => (p.keys = {}),
+    (p) => (p.hardware = null),
+  ]) {
+    const p = structuredClone(profiles[0]);
+    change(p);
+    assert.ok(validateProfile(p).length);
+    assert.throws(() => encodeHardware(p));
+  }
+  const p = structuredClone(profiles[0]);
+  p.keys[0].gpio = null;
+  const data = Uint8Array.of(...encodeHardware(p), ...layoutMetadata(p));
+  assert.equal(decodeProfile(data).keys[0].gpio, null);
+  assert.ok(validateProfile(p, 1n << 47n).length);
+  assert.throws(() => completeUF2(new Uint8Array(8), encodeHardware(p), layoutMetadata(p)));
+  assert.equal(makePage(encodeHardware(p), new Uint8Array(3808)).length, 4096);
+  assert.throws(() => makePage(encodeHardware(p), new Uint8Array(3809)));
+});
+test('WebHID host validates sequence, report ID, lengths, generation and changed layout size', async () => {
+  const host = new HitboxHID();
+  let staged,
+    expected,
+    active,
+    corrupt = false;
+  host.device = {
+    opened: true,
+    async sendReport(id, b) {
+      assert.equal(id, 0);
+      assert.equal(b.length, 64);
+      const v = new DataView(b.buffer);
+      const p = b.slice(6, 6 + v.getUint16(4, true)),
+        result = new Uint8Array(64),
+        r = new DataView(result.buffer);
+      result.set([b[0] | 128, b[1]]);
+      switch (b[0]) {
+        case 1:
+          result[4] = 33;
+          result[9] = 1;
+          result[11] = 1;
+          result[12] = 9;
+          result[17] = 1;
+          r.setUint16(18, active.length - 256, true);
+          result[21] = 16;
+          break;
+        case 2:
+          result[4] = p[2];
+          result.set(active.slice(v.getUint16(6, true), v.getUint16(6, true) + p[2]), 6);
+          break;
+        case 3:
+          if (p[0] === 0) {
+            staged = new Uint8Array(v.getUint16(7, true));
+            expected = v.getUint32(9, true);
+          }
+          if (p[0] === 1) {
+            assert.equal(p.length, p[3] + 4);
+            staged.set(p.slice(4), v.getUint16(7, true));
+          }
+          if (p[0] === 2) {
+            assert.equal(crc32(staged), expected);
+            active = staged;
+            if (corrupt) active[42] ^= 1;
+            result[4] = 4;
+            result[6] = 9;
+          }
+          break;
+        default:
+          throw Error('unexpected');
+      }
+      result[1] ^= 1;
+      host.input({ reportId: 0, data: r });
+      result[1] ^= 1;
+      host.input({ reportId: 0, data: r });
+    },
+  };
+  host.seq = 255;
+  for (const p of profiles)
+    await host.writeConfig(Uint8Array.of(...encodeHardware(p), ...layoutMetadata(p)));
+  corrupt = true;
+  await assert.rejects(host.writeConfig(new Uint8Array(4064)), /回读/);
+});
+
+import { spawn } from 'node:child_process';
+test('production JS host against compiled C HID commands 01 through 07', async () => {
+  const child = spawn(resolve(root, 'build/journal_test'), ['--hid']);
+  const host = new HitboxHID();
+  child.stdout.on('data', (buffer) => {
+    assert.equal(buffer.length, 64);
+    host.input({ reportId: 0, data: new DataView(buffer.buffer, buffer.byteOffset, 64) });
+  });
+  host.device = {
+    opened: true,
+    async sendReport(id, b) {
+      assert.equal(id, 0);
+      child.stdin.write(b);
+    },
+  };
+  try {
+    assert.equal((await host.refresh())[5], 0);
+    await assert.rejects(host.readConfig(), /尚未配置/);
+    await assert.rejects(host.command(3, Uint8Array.of(2), 4), /设备忙/);
+    await assert.rejects(host.command(5, Uint8Array.of(0, 0, 0, 0)), /长度/);
+    await assert.rejects(host.command(6, Uint8Array.of(1)), /长度/);
+    await assert.rejects(host.command(8), /未知命令/);
+    const monitor = await host.monitor(true);
+    assert.equal(monitor[2], 4);
+    assert.equal(monitor[11], 87);
+    await host.monitor(false);
+    for (const p of profiles) {
+      const data = Uint8Array.of(...encodeHardware(p), ...layoutMetadata(p));
+      await host.writeConfig(data);
+      assert.deepEqual(await host.readConfig(), data);
+      const invalid = data.slice();
+      invalid[0] = invalid[1];
+      await assert.rejects(host.writeConfig(invalid), /硬件/);
+      assert.deepEqual(await host.readConfig(), data);
+    }
+    const network = await host.radioWrite('12345678', '9a', [4, 42, 72]);
+    assert.deepEqual([...network.slice(0, 8)], [120, 86, 52, 18, 154, 4, 42, 72]);
+    const auto = await host.radioWrite('12345679');
+    await host.erase();
+    assert.deepEqual(await host.radioRead(), auto);
+    await host.rebootUF2();
+  } finally {
+    child.stdin.end();
+    child.kill();
+  }
 });

@@ -12,6 +12,12 @@ ASSERT(__network_a == 0xEB000 && __network_b == 0xEC000, "network page layout")
 _estack = ORIGIN(RAM) + LENGTH(RAM);
 SECTIONS {
  .vectors : { KEEP(*(.isr_vector)) } > FLASH
+ /* File offset 0x100, immediately after the 64 vectors. */
+ .tx_identity ORIGIN(FLASH) + 0x100 : {
+    LONG(0x54554248) /* HBUT */
+    LONG(0x31305658) /* XV01 */
+    LONG(LOADADDR(.data) + SIZEOF(.data) - ORIGIN(FLASH))
+ } > FLASH
  .text : { *(.text*) *(.rodata*) . = ALIGN(4); } > FLASH
  .ARM.exidx : { *(.ARM.exidx*) } > FLASH
  .data : { . = ALIGN(4); _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT>FLASH

@@ -1,43 +1,16 @@
-# Universal Firmware Development Progress
+# Universal TX 交接记录
 
-## Current state
+工作仓库为 skyzhang005/wireless-hitbox-nrf52840，分支为 feat/universal-webhid-config。上游起点为 7224a1da818d38a9cbd4c1c0dea8adf7769eeb65。继续开发前通过 gh auth status 和 gh api user 核对身份，检查 origin、upstream 和目标分支最新提交。仅向当前账号的功能分支正常推送。所有构建、测试、检查和打包均由 GitHub Actions ubuntu-latest 执行。
 
-- Work repository: `skyzhang005/wireless-hitbox-nrf52840`
-- Work branch: `feat/universal-webhid-config`
-- Upstream base at takeover: `7224a1da818d38a9cbd4c1c0dea8adf7769eeb65`
-- Account routing: authenticated GitHub user `skyzhang005`; all writes target this account's fork.
-- Hardware validation: no SuperMini, 20cm keyboard, or PCB4_1 receiver is connected. No physical behavior is claimed as verified.
+## 已实现
 
-## Implemented in the current worktree
+- 9311adc 完成独立链接脚本、配置页、掉电故障注入、双模式 TX 及 WebHID 基础。配置 A/B 为 0xE9000 / 0xEA000，独立配对区为 0xEB000 / 0xEC000。写非活动页，最后写 magic。保留原 RX、按键定义、协议和基线链接脚本。
+- 44f949a 的运行 [52561063896](https://github.com/skyzhang005/wireless-hitbox-nrf52840/actions/runs/52561063896) 通过，包括双预设 C/JS 二进制比较、浏览器离线导出、四种 TX 构建和 RX 哈希检查。
+- 8442692 加入七条命令的 JS 主机与 C 处理器联测、GPIO 稳定采样。主机测试使用模拟外设。
+- 按用户最新要求取消 Pages 工作流。交付物为独立 HTML，包含完整 BIN、预设和 Schema，另有只含同一 HTML 的 ZIP。流水线在空目录中断网启动浏览器，生成两个配置版 UF2 并核对每个块。交付包 source-commit.txt 记录准确提交，SHA256SUMS 覆盖所有文件。
 
-- Added a dedicated universal TX linker layout with application ending at `0xE8FFF`, config pages at `0xE9000` and `0xEA000`, and pairing pages unchanged at `0xEB000` / `0xEC000`.
-- Added the C v1 header and 256-byte hardware block, IEEE CRC-32, config validation, generation-wrap selection, and a host test target.
-- Added a Flash journal implementation with static buffers, range and full-coverage checks, inactive-page writes, readback verification, and commit magic written last.
-- Added browser-side profile validation, C-compatible hardware encoding, layout metadata packing, profile decoding, and addressed UF2 packing with an erased Slot B.
-- Added a first static configurator UI with true-scale SVG rendering, profile import/export, pin/layout editing, peripheral controls, WebHID scaffolding, and offline UF2 export.
-- Added Node tests that compare the browser-produced page byte-for-byte with a C-generated 4096-byte test vector.
-- Expanded the build workflow triggers and added the Node test command. CI has not yet run for these changes.
+## 兼容性决定及未验证项
 
-## Known incomplete work
-
-- Universal TX is not yet selected or integrated into the firmware target. USB/VBUS dual-mode operation and WebHID firmware commands `0x01..0x07` remain to be implemented.
-- TinyUSB 0.19.0 has not yet been pinned into the workflow or linked.
-- Config page journal logic has not yet been exercised by cloud CI or a simulated NVMC fault-injection test.
-- The web UI still needs complete selector thresholds, radio network controls, robust stream/capture handling, offline bundling, and accessibility/round-trip verification.
-- Pages deployment, artifacts, universal firmware binaries, and UF2 packages have not yet been produced.
-- The supplied 20cm preset notes were normalized to Chinese UTF-8. Physical pin mapping and real hardware operation remain unverified.
-
-## Verification record
-
-- Account and repository routing checked with `gh auth status` and `gh api user`.
-- Fork created and feature branch synchronized from upstream.
-- No local firmware build or unit test has been run. Per the repository plan, compilation, tests, stack checks, and packaging must run on GitHub Actions `ubuntu-latest`.
-- Frozen files `receiver/bridge.c`, `receiver/supermini.ld`, `common/protocol.h`, and `common/buttons.h` have not been edited.
-
-## Next actions
-
-1. Push the current foundation and inspect its GitHub Actions run, fixing all test failures.
-2. Integrate `ROLE_TX_UNIVERSAL`, SAFE_UNCONFIGURED behavior, USB VBUS gating, TinyUSB 0.19.0, and the complete WebHID command set.
-3. Extend CI for universal image, address/UF2/hash checks, separate stack budgets, and web packaging.
-4. Finish static offline app and Pages deployment, then publish artifacts and update this record with exact run links and commit IDs.
-5. Run the physical acceptance checklist only when the actual hardware is available.
+- 固定 Neutral SOCD。USB 配置时暂停 RF，拔线复位。NFC 引脚切换推迟至无线启动以便完成写入回读。HID 写块使用 1 字节子命令、2 字节偏移、1 字节长度，故每帧最多 54 字节数据。开发 VID/PID 为 0xCAFE/0x5284，产品发布前需核实授权。
+- 无真实硬件结果。按 UNIVERSAL_HARDWARE_ACCEPTANCE.md 在 SuperMini、20cm PCB 与 PCB4_1 上检查供电、弱上拉、NFC、USB 枚举与热插拔、实际 Flash 掉电、UF2 引导、配对、19 键、功耗及延迟。不要据模拟结果推断实机性能。
+- 从 Fork 功能分支最近一次成功运行下载 universal-hitbox-delivery。用 gh run view -R skyzhang005/wireless-hitbox-nrf52840 核实当前提交对应的运行状态，失败时附加 --log-failed。实际交付清单和中文说明在交付目录根部。

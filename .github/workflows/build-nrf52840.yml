@@ -170,8 +170,12 @@ jobs:
         run: node tools/package_web.mjs "$PWD/dist/web-configurator"
       - name: Validate standalone HTML without a network connection
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq fonts-noto-cjk
+          # Install the CJK font solely for headless screenshot rendering.
+          mkdir -p "$HOME/.local/share/fonts"
+          font="$HOME/.local/share/fonts/NotoSansCJKsc-Regular.otf"
+          curl -fsSL --max-time 40 --retry 2 -o "$font" https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf
+          test "$(git hash-object "$font")" = dc15562470b4f842321894787a0d066879ccff8b
+          fc-cache "$HOME/.local/share/fonts"
           npm install --ignore-scripts --no-save --no-package-lock playwright-core@1.51.1
           CHROME_BIN="$(command -v google-chrome)" node tests/browser.mjs
       - uses: actions/upload-artifact@v4
@@ -180,7 +184,10 @@ jobs:
           path: evidence/*.png
           if-no-files-found: error
       - name: Create offline configurator archive
-        run: (cd dist && zip -q -r web-configurator-offline.zip web-configurator)
+        run: |
+          cd dist/web-configurator
+          zip -q ../web-configurator-offline.zip hitbox-configurator-offline.html
+          test "$(unzip -Z1 ../web-configurator-offline.zip)" = hitbox-configurator-offline.html
       - uses: actions/upload-artifact@v4
         with:
           name: web-configurator
@@ -206,6 +213,23 @@ jobs:
         with:
           name: release-assets
           path: release-assets/
+          if-no-files-found: error
+
+      - name: Assemble a single tested download including offline exports
+        run: |
+          mkdir -p delivery
+          cp -r dist/v2_tx_nrf52840_universal dist/v2_rx_nrf52840_bridge dist/configured profiles schemas delivery/
+          cp dist/web-configurator/hitbox-configurator-offline.html dist/web-configurator-offline.zip docs/UNIVERSAL_FIRMWARE_USER_GUIDE.md docs/UNIVERSAL_HARDWARE_ACCEPTANCE.md delivery/
+          cp evidence/source-commit.txt delivery/
+          git archive --format=zip --output=delivery/source.zip HEAD
+          cd delivery
+          find . -type f -print0 | sort -z | xargs -0 sha256sum > ../manifest
+          mv ../manifest SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: universal-hitbox-delivery
+          path: delivery/
           if-no-files-found: error
 
   release:
@@ -242,13 +266,3 @@ jobs:
           fi
           gh release upload "$TAG" ./* --clobber
           gh release edit "$TAG" --draft=false
-
-  pages:
-    needs: protocol
-    if: github.ref == 'refs/heads/feat/universal-webhid-config' && github.event_name != 'pull_request' && vars.PUBLISH_CONFIGURATOR == 'true'
-    permissions:
-      contents: read
-      actions: read
-      pages: write
-      id-token: write
-    uses: ./.github/workflows/pages-configurator.yml
