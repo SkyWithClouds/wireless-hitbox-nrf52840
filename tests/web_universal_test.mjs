@@ -395,7 +395,7 @@ test('WebHID filters accept composite and legacy PIDs via vendor usage collectio
           hid: {
             async requestDevice(options) {
               requested = options.filters;
-              return {
+              return [{
                 opened: false,
                 pid,
                 async open() { this.opened = true; },
@@ -415,7 +415,7 @@ test('WebHID filters accept composite and legacy PIDs via vendor usage collectio
                   } else throw Error('unexpected');
                   host.input({ reportId: 0, data: v });
                 },
-              };
+              }];
             },
           },
         },
