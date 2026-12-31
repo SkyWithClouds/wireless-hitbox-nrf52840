@@ -441,7 +441,7 @@ static bool cfg_window_run(void)
     cfg_monitor_refresh(cfg_micros());
     uint32_t now = cfg_micros();
     uint32_t next_cycle = now;
-    uint32_t last_command = now;
+    uint32_t last_command = now, checked_mode = now;
     bool usb = false;
     for (;;) {
         if (universal_usb_requested || universal_usb_present()) {
@@ -450,8 +450,10 @@ static bool cfg_window_run(void)
         }
         now = cfg_micros();
         if (now - last_command >= CFG_CMD_TIMEOUT_US) break;
-        if (board_switches() || (tx_board.selector == ANALOG_SELECTOR &&
-            board_sample_mode() != NORMAL)) break;
+        if (now - checked_mode >= MODE_PERIOD_US) {
+            checked_mode = now;
+            if (board_sample_mode() != NORMAL) break;
+        }
         if (now - cfg_sampled_us >= CFG_BATT_PERIOD_US)
             cfg_monitor_sample(now);
         if ((int32_t)(now - next_cycle) >= 0) {

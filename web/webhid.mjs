@@ -136,14 +136,15 @@ export class HitboxHID {
       return await new Promise((resolve, reject) => {
         this.pending = { cmd, seq, length, resolve, reject };
         timer = setTimeout(
-          () =>
-            reject(
-              Error(
-                this.wireless
-                  ? '无线配置响应超时：请在键盘 NORMAL 模式下同时按住物理 左+右+上 3 秒激活配置（暂停游戏），保持近距离后重试；60 秒无新命令或键盘接 USB 重启会自动退出配置模式'
-                  : '设备响应超时',
-              ),
-            ),
+          () => {
+            const error = Error(
+              this.wireless
+                ? '无线配置响应超时：请在键盘 NORMAL 模式下同时按住物理 左+右+上 3 秒激活配置（暂停游戏），保持近距离后重试；60 秒无新命令或键盘接 USB 重启会自动退出配置模式'
+                : '设备响应超时',
+            );
+            error.code = 'TIMEOUT';
+            reject(error);
+          },
           this.commandTimeout(),
         );
         this.device.sendReport(0, frame).catch(reject);

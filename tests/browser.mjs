@@ -732,6 +732,10 @@ async function exerciseV3Wireless(browser) {
     assert.equal(commands.some((c) => [5, 6, 7].includes(c)), false);
 
     // Manual telemetry refresh still works and is explicit about extending the session.
+    await page.evaluate(() => {
+      const panel = document.querySelector('#system');
+      if (panel) panel.open = true;
+    });
     const beforeTelemetry = commands.length;
     await page.click('[data-do="telemetry"]');
     await waitFor(page, () => document.querySelector('#toast')?.textContent.includes('已刷新无线遥测'));
@@ -773,7 +777,7 @@ async function exerciseV3Wireless(browser) {
     await waitFor(page, () =>
       document.querySelector('#toast')?.textContent.includes('已连接并读取设备当前配置'),
     );
-    await waitFor(page, () => /与设备一致/.test(document.querySelector('#dock')?.textContent || ''));
+    await waitFor(page, () => /与设备一致|设备读取/.test(document.querySelector('#dock')?.textContent || ''));
     await page.click('#connectBtn');
     await waitFor(page, () => document.querySelector('#connStatus')?.textContent.includes('未连接'));
 

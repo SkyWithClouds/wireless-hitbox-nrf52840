@@ -414,11 +414,11 @@ test('wireless CAFE:5287 keeps web timeout above 3 s and rejects reboot, erase a
   assert.equal(host.productId, 0x5287);
   assert.equal(host.commandTimeout(), WIRELESS_COMMAND_TIMEOUT_MS);
   assert.ok(host.commandTimeout() > 3000);
-  await assert.rejects(host.rebootUF2(), /无线配置模式不支持.*重启/);
+  assert.throws(() => host.rebootUF2(), /无线配置模式不支持.*重启/);
   await assert.rejects(host.erase(), /无线配置模式不支持.*擦除/);
-  await assert.rejects(host.radioRead(), /无线配置模式不支持.*配对/);
-  await assert.rejects(host.radioWrite('12345678', '9a', [4, 42, 72]), /无线配置模式不支持.*配对/);
-  await assert.rejects(host.radioWrite('invalid', 'zz', [0, 0, 0]), /无线配置模式不支持/);
+  assert.throws(() => host.radioRead(), /无线配置模式不支持.*配对/);
+  assert.throws(() => host.radioWrite('12345678', '9a', [4, 42, 72]), /无线配置模式不支持.*配对/);
+  assert.throws(() => host.radioWrite('invalid', 'zz', [0, 0, 0]), /无线配置模式不支持/);
   await assert.rejects(host.command(5, Uint8Array.of(0, 0, 0, 0)), /无线配置模式不支持/);
   await assert.rejects(host.command(6, Uint8Array.of(1, 2, 3, 4)), /无线配置模式不支持/);
   await assert.rejects(host.command(7, Uint8Array.of(0)), /无线配置模式不支持/);
@@ -474,6 +474,8 @@ test('wireless CAFE:5287 forwards 01/02/03/04/08 through compiled C host while 0
   host.device = {
     opened: true,
     productId: 0x5287,
+    addEventListener() {},
+    removeEventListener() {},
     async close() {
       this.opened = false;
     },
@@ -502,10 +504,10 @@ test('wireless CAFE:5287 forwards 01/02/03/04/08 through compiled C host while 0
       assert.deepEqual(await host.readConfig(), data);
     }
     const before = frames;
-    await assert.rejects(host.rebootUF2(), /无线配置模式不支持/);
+    assert.throws(() => host.rebootUF2(), /无线配置模式不支持/);
     await assert.rejects(host.erase(), /无线配置模式不支持/);
-    await assert.rejects(host.radioRead(), /无线配置模式不支持/);
-    await assert.rejects(host.radioWrite('12345678', '9a', [4, 42, 72]), /无线配置模式不支持/);
+    assert.throws(() => host.radioRead(), /无线配置模式不支持/);
+    assert.throws(() => host.radioWrite('12345678', '9a', [4, 42, 72]), /无线配置模式不支持/);
     assert.equal(frames, before, 'rejected commands must not be forwarded to the receiver');
     // The blocked erase/reboot/radio calls must not have touched the keyboard state.
     const last = profiles[1];

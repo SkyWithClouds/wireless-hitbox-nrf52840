@@ -62,7 +62,7 @@ function modeSettings(){
  <div class="setup">${mode}${choose}${options}</div>
  ${isPreview()?'<div class="preview">正在预览 '+modes[m]+' 键位（仅预览），仅保存在本地，不能写入 v1 设备或生成 UF2。</div>':''}
  <div class="hint">${note(modeNote,'info')}</div>
- <div class="hint">${note('无线配置（测试版，CAFE:5287 接收器）：键盘无需接 USB，在 NORMAL 模式下同时按住物理 左+右+上 3 秒激活配置（暂停游戏）；60 秒无新命令或键盘接 USB 重启退出，退出后新配置生效。仅支持读取、写入、监控和遥测，不支持重启、擦除或修改配对；无加密。','info')}</div></section>`;
+ <div class="hint">${note('无线配置（测试版，CAFE:5287 接收器）：键盘无需接 USB，在 NORMAL 模式下同时按住物理 左+右+上 3 秒激活配置（暂停游戏）；60 秒无新命令、键盘接 USB 或断电重启后退出，退出后新配置生效。仅支持读取、写入、监控和遥测，不支持重启、擦除或修改配对；无加密。','info')}</div></section>`;
 }
 
 // @replace resolved
@@ -449,7 +449,8 @@ async function commitApply(name,changed){
   idx=prevIdx;draft.name=prevName;state.saved=prevSaved;undo=prevUndo;redo=prevRedo;
   linkIssue=error.message||String(error);
   try{
-   if(device.connected){const rb=await device.readConfig();deviceInfo=device.info;updatePselMask(deviceInfo);const p=decodeProfile(rb);setApplied(p,generationOf(deviceInfo),'recover-read');}
+   if(device.connected&&error?.code==='TIMEOUT'){applied=null;sync();}
+   else if(device.connected){const rb=await device.readConfig();deviceInfo=device.info;updatePselMask(deviceInfo);const p=decodeProfile(rb);setApplied(p,generationOf(deviceInfo),'recover-read');}
   }catch{if(device.connected){applied=null;sync();}}
   toast('写入失败：'+(error.message||String(error)));
  }finally{
@@ -740,7 +741,7 @@ function wiredDevicePid(){const d=device.hid.device;if(!d)return null;const pid=
 function wiredProtocolNotice(){
  if(!device.connected)return null;
  const pid=wiredDevicePid();
- if(pid===0x5287)return {cls:'good',text:'CAFE:5287 无线 XInput 接收器 · 输出固定为 XInput（网页不可更改）；配置与监控经无线转发到键盘。请在键盘 NORMAL 模式下同时按住物理 左+右+上 3 秒激活配置（暂停游戏）；60 秒无新命令或键盘接 USB 重启后退出，退出后新配置生效；写入后先回读校验。不支持重启、擦除或修改配对。测试版近距离功能，无加密。'};
+ if(pid===0x5287)return {cls:'good',text:'CAFE:5287 无线 XInput 接收器 · 输出固定为 XInput（网页不可更改）；配置与监控经无线转发到键盘。请在键盘 NORMAL 模式下同时按住物理 左+右+上 3 秒激活配置（暂停游戏）；60 秒无新命令或键盘接 USB / 断电重启后退出，退出后新配置生效；写入后先回读校验。不支持重启、擦除或修改配对。测试版近距离功能，无加密。'};
  if(pid===0x5286)return {cls:'good',text:'CAFE:5286 有线连接 · XInput + WebHID · 当前 USB 输出为 XInput。更改 USB 模式后请重新插拔。'};
  if(pid===0x5285)return {cls:'good',text:'CAFE:5285 有线连接 · HID + WebHID · 当前 USB 输出为 Generic HID（方向帽 + Button 1–19）。更改 USB 模式后请重新插拔。'};
  if(pid===0x5284)return {cls:'warn',text:'CAFE:5284 旧版连接 · 配置仍可读取，但仅支持原有 HID 单输出映射；XInput、组合键、解除输出或重复映射需新版固件（CAFE:5285 HID / 5286 XInput）。'};
@@ -748,7 +749,7 @@ function wiredProtocolNotice(){
 }
 function wiredProtocolNote(){
  const pid=device.connected?wiredDevicePid():null;
- if(pid===0x5287)return '已连接 CAFE:5287 无线 XInput 接收器（测试版，无加密）：接收器输出固定为 XInput，不受键盘 usb_mode 影响；配置、遥测与按键监控经无线转发到键盘。键盘无需接 USB：在 NORMAL 模式下同时按住物理 左+右+上 3 秒激活配置（暂停游戏），60 秒无新命令或键盘接 USB 重启后退出，退出后新配置生效；写入后先回读校验。不支持重启、擦除或修改配对。';
+ if(pid===0x5287)return '已连接 CAFE:5287 无线 XInput 接收器（测试版，无加密）：接收器输出固定为 XInput，不受键盘 usb_mode 影响；配置、遥测与按键监控经无线转发到键盘。键盘无需接 USB：在 NORMAL 模式下同时按住物理 左+右+上 3 秒激活配置（暂停游戏），60 秒无新命令或键盘接 USB / 断电重启后退出，退出后新配置生效；写入后先回读校验。不支持重启、擦除或修改配对。';
  if(pid===0x5284)return '当前连接 CAFE:5284 旧版固件：配置仍可读取，但只支持原有 HID 单输出映射；XInput、组合键、解除输出或重复映射需新版固件（CAFE:5285 HID / 5286 XInput）。';
  if(pid===0x5286)return '已连接 XInput 手柄，可同时使用网页配置。';
  if(pid===0x5285)return '已连接 Generic HID 手柄。切换到 XInput 后请重新插拔 USB。';
