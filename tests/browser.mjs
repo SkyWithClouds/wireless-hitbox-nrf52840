@@ -9,7 +9,9 @@ import { checkUniversalBin, inspectUF2 } from '../web/uf2_pack.mjs';
 import { decodeProfile } from '../web/schema.mjs';
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 try {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, offline: true });
+  // The strict page CSP blocks Playwright's own eval-based waitForFunction polling;
+  // bypass it for the test harness only (the shipped HTML keeps its CSP).
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, offline: true, bypassCSP: true });
   const errors = [];
   page.on('pageerror', (e) => {
     errors.push(e);
@@ -225,7 +227,7 @@ async function exerciseDevice(page) {
 // conversion, offline UF2/JSON export, and real WebHID write/read/monitor
 // against the host build of the firmware.
 async function exerciseV3(browser) {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, offline: true });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, offline: true, bypassCSP: true });
   const errors = [];
   page.on('pageerror', (e) => {
     errors.push(e);
