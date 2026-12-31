@@ -2,7 +2,7 @@ name: Build and Test nrf52840
 
 on:
   push:
-    branches: [main, 'feat/universal-webhid-config', 'feat/configurator-ui', 'feat/hitbox-v3', 'fix/wired-hid']
+    branches: [main, 'feat/universal-webhid-config', 'feat/configurator-ui', 'feat/hitbox-v3', 'fix/wired-hid', 'feat/radio-xinput']
     tags: ['v*']
   pull_request:
     branches: [main, 'feat/universal-webhid-config']
@@ -24,7 +24,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: SkyWithClouds/wireless-hitbox-at32f405
-          ref: 2366df7d631b26841bbd829e3475f6f3b23a3181
+          ref: b3f472a1291a95a082d3c0e400fd332f15e73e68
           path: peer
           persist-credentials: false
       - name: Verify protocol and golden-vector parity
@@ -43,6 +43,13 @@ jobs:
           cmake -S . -B build -G Ninja
           cmake --build build
           ctest --test-dir build --output-on-failure --output-junit "$PWD/evidence/tests.xml"
+      - name: Compare all wired and wireless XInput reports
+        run: |
+          src=firmware/nrf52840_rf/src
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Icommon -I"$src" -Ipeer/receiver tests/xinput_parity.c "$src/wired_usb.c" -o build/xinput-parity
+          build/xinput-parity
+          cc -std=c11 -O2 -Wall -Wextra -Werror -DTX_UNIVERSAL -DHOST_JOURNAL -Icommon -I"$src" -Ipeer/receiver tests/wireless_roundtrip.c peer/receiver/wireless_config.c "$src"/{config_channel,usb_config_hid,universal_cfg,universal_cfg_runtime,config}.c -o build/radio-roundtrip
+          build/radio-roundtrip
       - name: Run universal configurator tests
         uses: actions/setup-node@v4
         with:
@@ -124,7 +131,9 @@ jobs:
               sha256sum -c SHA256SUMS
             )
           done
-          echo "baea38220f11227931ecb791569636f9f6da162a2b7adbc3214a1cbf275c7daf  dist/v2_rx_nrf52840_bridge/v2_rx_nrf52840_bridge.uf2" | sha256sum -c -
+          # This branch adds a bidirectional configuration channel. The old
+          # unidirectional bridge hash is only valid for historical packages.
+          python3 tools/verify_universal_uf2.py 0x26000 0xe9000 0xe9000 0xea000 0xada52840 dist/v2_rx_nrf52840_bridge/v2_rx_nrf52840_bridge.uf2
       - name: Build universal TX and package firmware
         run: |
           set -o pipefail

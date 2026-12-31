@@ -65,7 +65,7 @@ markup = replaceOnce(
 markup = replaceOnce(
   markup,
   `<footer class="row"><span>Hitbox nRF52840 · 本地交互原型，不连接真实设备</span><span id="store"></span></footer>`,
-  `<footer class="row"><span>Hitbox nRF52840 · 离线配置器 v3 · 通过 WebHID 连接真实设备（XInput + WebHID CAFE:5286 / HID + WebHID CAFE:5285；映射与 usb_mode 写入后重新插拔生效）</span><span id="store"></span></footer>`,
+  `<footer class="row"><span>Hitbox nRF52840 · 离线配置器 v3 · 通过 WebHID 连接真实设备（TX 直连可选 XInput + WebHID CAFE:5286 / HID + WebHID CAFE:5285，写入后重新插拔生效；无线 XInput 接收器 CAFE:5287 输出固定为 XInput，配置经无线转发，需键盘 NORMAL 下物理 左+右+上 3 秒激活，退出配置模式后生效）</span><span id="store"></span></footer>`,
 );
 markup = replaceOnce(
   markup,

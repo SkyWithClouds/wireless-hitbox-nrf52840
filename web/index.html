@@ -249,7 +249,10 @@
           </div>
           <div id="device-editor" class="tab-body" hidden>
             <h3 id="device-name">尚未连接</h3>
-            <p id="device-info">请用桌面 Chrome 或 Edge 连接 Universal Hitbox TX。USB 配置时暂停无线发送；新版 USB 同时提供标准 HID 游戏手柄（Windows joy.cpl）与 WebHID 配置接口，页面兼容旧版 CAFE:5284。</p>
+            <p id="device-info">请用桌面 Chrome 或 Edge 连接 Universal Hitbox TX（CAFE:5285 HID / 5286 XInput）或无线 XInput 接收器（CAFE:5287）。USB 配置时暂停无线发送；新版 USB 同时提供标准 HID 游戏手柄（Windows joy.cpl）与 WebHID 配置接口，页面兼容旧版 CAFE:5284。</p>
+            <p id="wireless-note" class="note" role="status" hidden>
+              已连接 CAFE:5287 无线 XInput 接收器（测试版，无加密）：接收器输出固定为 XInput，网页只调整键盘配置，经无线转发到键盘。键盘无需接 USB，请在 NORMAL 模式下同时按住物理 左+右+上 3 秒激活配置（暂停游戏）；60 秒无新命令或键盘接 USB 重启后自动退出，退出后新配置生效。写入后先逐字节回读校验；不支持重启、擦除或修改配对。
+            </p>
             <div class="stack">
               <button id="read-device" disabled>从设备读取布局</button>
               <button data-open="radio">无线配对</button>
@@ -293,6 +296,7 @@
     <dialog id="radio">
       <h2>无线配对</h2>
       <p>配对页独立于按键配置。请与接收端保持一致，三个信道须各不相同。</p>
+      <p class="note" id="radio-wireless" hidden>当前为 CAFE:5287 无线配置模式：不支持读取或修改配对页，配对参数保持不变。如需调整配对，请断开后用有线 USB 连接键盘。</p>
       <div class="field-grid radio-fields">
               <label>Pairing ID / Base (hex)<input id="radio-base" placeholder="0x42485832" /></label
               ><label>Address Prefix (hex)<input id="radio-prefix" placeholder="0xc7" /></label
@@ -313,6 +317,7 @@
       <p class="note">
               导出文件包含 Universal TX 应用、配置 Slot A 和擦除状态 Slot
               B。烧录将覆盖设备原有布局和硬件配置，保留无线配对页。仅升级固件请使用普通 UF2。
+              20cm 板常用 nice!nano 0.6.0 引导程序，其 UF2 盘可写范围不包含 0xE9000/0xEA000 配置页：推荐先刷普通 UF2，再通过网页「连接设备」写入配置。
             </p>
             <div class="stack">
               <span class="note" id="bin-status">使用内置 Universal TX 固件</span>

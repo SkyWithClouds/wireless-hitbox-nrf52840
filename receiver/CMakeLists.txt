@@ -11,7 +11,7 @@ target_compile_options(${target} PRIVATE -fstack-usage -mcpu=cortex-m4 -mthumb -
 target_link_options(${target} PRIVATE -mcpu=cortex-m4 -mthumb -nostartfiles -T${CMAKE_CURRENT_SOURCE_DIR}/supermini.ld --specs=nosys.specs)
 
 endfunction()
-radio_target(v2_rx_nrf52840_bridge.elf ROLE_RX_BRIDGE bridge.c)
+radio_target(v2_rx_nrf52840_bridge.elf ROLE_RX_BRIDGE bridge.c ${rf_src}/config_channel.c)
 include(../tools/tx_board.cmake)
 radio_target(v2_tx_nrf52840.elf ROLE_TX_INTEGRATED ${rf_src}/tx.c ${rf_src}/tx_io.c
   ${rf_src}/config.c ${rf_src}/ui.c)
@@ -26,6 +26,7 @@ endif()
 add_executable(v2_tx_nrf52840_universal.elf
   ${rf_src}/tx.c ${rf_src}/tx_io.c ${rf_src}/config.c ${rf_src}/ui.c
   ${rf_src}/pairing.c ${rf_src}/universal_cfg.c ${rf_src}/universal_cfg_runtime.c
+  ${rf_src}/config_channel.c
   ${rf_src}/universal_usb.c ${rf_src}/usb_config_hid.c ${rf_src}/wired_usb.c
   ${tinyusb}/src/tusb.c ${tinyusb}/src/common/tusb_fifo.c
   ${tinyusb}/src/device/usbd.c ${tinyusb}/src/device/usbd_control.c

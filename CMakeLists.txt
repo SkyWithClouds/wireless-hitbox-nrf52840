@@ -61,3 +61,8 @@ foreach(profile IN ITEMS promicro 20cm_nrf)
   add_executable(vector_${profile} tests/profile_vector.c ${tx_sources}/config.c ${tx_sources}/universal_cfg.c)
   target_include_directories(vector_${profile} PRIVATE ${tx_sources} boards/${profile})
 endforeach()
+
+add_executable(config_channel_test tests/config_channel.c
+  firmware/nrf52840_rf/src/config_channel.c)
+target_include_directories(config_channel_test PRIVATE firmware/nrf52840_rf/src common)
+add_test(NAME wireless_config_fragments_dedup_filter_sessions COMMAND config_channel_test)

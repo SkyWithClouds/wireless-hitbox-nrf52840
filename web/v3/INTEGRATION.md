@@ -17,7 +17,16 @@
 1. `hitbox-configurator-offline.html`：默认 v3 配置器，内联产物并内嵌旧版兼容工具。
 2. `hitbox-advanced-configurator-offline.html`：原版高级配置器（硬件引脚、射频、擦除/UF2 等工具）的独立兼容副本。
 
-v3 菜单的“打开高级配置器（兼容）”通过内嵌的旧版 HTML 创建 blob 新窗口；若内嵌数据缺失则回退打开同目录的独立兼容文件。旧版配置器的本地存储键与 v3 分离；`web/webhid.mjs` 保持原样，由固件侧另行演进。
+v3 菜单的“打开高级配置器（兼容）”通过内嵌的旧版 HTML 创建 blob 新窗口；若内嵌数据缺失则回退打开同目录的独立兼容文件。旧版配置器的本地存储键与 v3 分离。两个页面共用 `web/webhid.mjs`：除有线 `CAFE:5285/5286` 与旧版 `CAFE:5284` 外，还识别无线 XInput 接收器 `CAFE:5287`（接口 0 XUSB，接口 1 为用法页 `0xFF00` usage 1 的 64 字节无 report id WebHID）。
+
+## 无线 XInput 接收器（测试版）
+
+- `CAFE:5287` 接收器输出固定为 XInput，网页不能更改；`usb_mode` 设置只影响键盘直连 USB（TX 直连）时的协议。TX 直连可选 `CAFE:5286` XInput 或 `CAFE:5285` Generic HID，写入后重新插拔生效；两者与无线接收器在界面提示中明确区分。
+- 接收器仅透明转发有线协议的 `0x01` 信息、`0x02` 读配置、`0x03` 写配置、`0x04` 按键监控、`0x08` 遥测；`0x05` 重启、`0x06` 擦除、`0x07` 读取/修改无线配对在 `HitboxHID` 本地即被拒绝且不会发送，设备管理页对应按钮同步禁用。
+- 键盘无需接 USB：在 NORMAL 模式下同时按住物理 左+右+上（第 2、3、0 位）3 秒激活配置（游戏暂停），60 秒无新命令或键盘接 USB 重启后退出，退出后新配置生效。写入沿用整页写入 + 逐字节回读 + CRC/代数核对，回读通过后才标记为已生效。
+- 无线命令的网页信令超时为 5000 ms（严格大于 3 秒；有线仍为 3000 ms）。超时错误提示会复述激活组合与 60 秒退出规则，并持久显示在状态提示条。
+- 连接无线接收器时不启动 5 秒遥测轮询，避免后台命令悄悄延长 60 秒配置会话；遥测在连接、写入后读取，也可在「连接与电源设置」点击「刷新遥测」手动读取。需要长时间监控时使用真机监测，停止后不再发送命令。
+- 该功能为近距离实验功能，无加密。
 
 ## 真实设备与 v1 语义
 
@@ -28,7 +37,7 @@ v3 菜单的“打开高级配置器（兼容）”通过内嵌的旧版 HTML �
 - 无法表示的内容不会被静默丢弃：PS3/PS4/PS5/Switch/键盘、键鼠混合、摇杆方向、赛事锁、启动输入模式、单键键盘映射、弯豆键、外壳偏移、缺失 GPIO、禁用槽位不足、逻辑动作冲突等都会作为阻塞原因显示，并阻止写入、导出 JSON 与离线 UF2。
 - 天刃星 Pro 缺接线（无 GPIO 且含弯豆键）按机械参考布局仅预览，禁止写入或导出固件。
 - 写入使用固件 WebHID 的整页写入、逐字节回读与 CRC/代数核对；回读后会再次解码并执行 schema 与 `PSELRESET`/保留引脚/冲突校验。只有校验通过才更新“已生效”，失败回滚本地并尝试回读真实配置。配对、射频与保留引脚（含 `P0.13` 电源使能、`P0.18` 复位、`PSELRESET` 报告位与 LF 晶振占用）由现有校验保护。
-- 离线 UF2 复用内置 Universal TX BIN，生成应用区 + 配置 Slot A；离线缺少真实设备的 `PSELRESET` 掩码，写入设备时按设备报告的掩码最终校验。20cm 旧外部晶振配置仍保留确认提示。
+- 离线 UF2 复用内置 Universal TX BIN，生成应用区 + 配置 Slot A；离线缺少真实设备的 `PSELRESET` 掩码，写入设备时按设备报告的掩码最终校验。20cm 旧外部晶振配置仍保留确认提示；20cm 板生成完整离线 UF2 前还会提示 nice!nano 0.6.0 引导盘可写范围不含 `0xE9000/0xEA000` 配置页，推荐先刷普通 UF2 再用网页写入配置（仍可确认继续生成）。
 
 ## 遥测接入
 
@@ -43,7 +52,7 @@ v3 菜单的“打开高级配置器（兼容）”通过内嵌的旧版 HTML �
 - 状态：`valid`、`fresh`、`cell`、`estimateValid`、`percent`（仅有效估算时为数字，否则 `null`）、`sampleAgeSec`/`sampleAgeMs`、`sampleSeq`、`usbPresent`、`capabilities`；
 - v1 遥测的 `percent` 不回退到旧 `GET_INFO` 百分比，避免 USB 供电轨或过期样本被当成电芯电量。
 
-界面仅对有效、未过期、`cell` 为真且 `estimateValid` 为真的样本绘制曲线与显示百分比；供电轨、过期和无效样本均不估算。连接期间每 5 秒只读刷新一次遥测。
+界面仅对有效、未过期、`cell` 为真且 `estimateValid` 为真的样本绘制曲线与显示百分比；供电轨、过期和无效样本均不估算。连接期间每 5 秒只读刷新一次遥测（无线 `CAFE:5287` 不自动轮询，改为连接时、写入后和手动「刷新遥测」读取，以免后台命令延长 60 秒配置会话）。
 
 仍可选用 `registerTelemetryProvider(async ({ device, hid, info }) => ({ ... }))` 或注入 `globalThis.__hitboxTelemetryProvider` 覆盖数据源。可提供字段：`version`、`available`、`source`、`rawSource`、`valid`、`fresh`、`cell`、`estimateValid`、`percent`、`rawMillivolts`/`rawMv`、`millivolts`/`mv`/`raw_mv`、`calibratedMillivolts`/`calibrated_mv`、`sampleAgeMs`/`ageMs`、`sampleAgeSec`/`sample_age_sec`、`sampleSeq`/`sample_seq`、`usbPresent`、`powered`/`power`、`capabilities`、`error`。
 

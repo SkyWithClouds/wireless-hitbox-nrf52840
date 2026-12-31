@@ -146,7 +146,9 @@ function parseMonitor(data) {
 /**
  * Serialized facade over the untouched web/webhid.mjs HitboxHID transport.
  * Firmware-side work may extend webhid.mjs independently; this adapter only
- * relies on the stable 0x01..0x07 methods and dynamically discovers telemetry.
+ * relies on the stable 0x01..0x08 methods and dynamically discovers telemetry.
+ * CAFE:5287 is the wireless XInput receiver: it forwards 0x01/0x02/0x03/0x04/
+ * 0x08 to the keyboard's temporary configuration mode and rejects 0x05..0x07.
  */
 export class V3Device {
   constructor() {
@@ -168,6 +170,14 @@ export class V3Device {
 
   get info() {
     return this.hid.info;
+  }
+
+  get productId() {
+    return this.hid.productId;
+  }
+
+  get wireless() {
+    return Boolean(this.hid.wireless);
   }
 
   get monitoring() {

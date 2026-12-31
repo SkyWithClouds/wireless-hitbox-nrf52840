@@ -174,7 +174,15 @@ test('legacy v3 local data migrates Generic HID bindings once without shifting l
 });
 
 import { decodeProfile } from '../web/schema.mjs';
-import { HitboxHID, parseTelemetry, TELEMETRY_LENGTH, HID_DEVICE_FILTERS } from '../web/webhid.mjs';
+import {
+  HitboxHID,
+  parseTelemetry,
+  TELEMETRY_LENGTH,
+  HID_DEVICE_FILTERS,
+  WIRELESS_RECEIVER_PID,
+  WIRELESS_COMMAND_TIMEOUT_MS,
+  COMMAND_TIMEOUT_MS,
+} from '../web/webhid.mjs';
 import { V3Device } from '../web/v3/transport.mjs';
 import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
@@ -389,6 +397,130 @@ test('production JS host against compiled C HID commands 01 through 08', async (
   }
 });
 
+test('wireless CAFE:5287 keeps web timeout above 3 s and rejects reboot, erase and radio locally', async () => {
+  assert.equal(WIRELESS_RECEIVER_PID, 0x5287);
+  assert.equal(COMMAND_TIMEOUT_MS, 3000);
+  assert.ok(WIRELESS_COMMAND_TIMEOUT_MS > 3000, 'wireless signalling timeout must exceed 3 s');
+  let sent = 0;
+  const host = new HitboxHID();
+  host.device = {
+    opened: true,
+    productId: 0x5287,
+    async sendReport() {
+      sent++;
+    },
+  };
+  assert.equal(host.wireless, true);
+  assert.equal(host.productId, 0x5287);
+  assert.equal(host.commandTimeout(), WIRELESS_COMMAND_TIMEOUT_MS);
+  assert.ok(host.commandTimeout() > 3000);
+  await assert.rejects(host.rebootUF2(), /无线配置模式不支持.*重启/);
+  await assert.rejects(host.erase(), /无线配置模式不支持.*擦除/);
+  await assert.rejects(host.radioRead(), /无线配置模式不支持.*配对/);
+  await assert.rejects(host.radioWrite('12345678', '9a', [4, 42, 72]), /无线配置模式不支持.*配对/);
+  await assert.rejects(host.radioWrite('invalid', 'zz', [0, 0, 0]), /无线配置模式不支持/);
+  await assert.rejects(host.command(5, Uint8Array.of(0, 0, 0, 0)), /无线配置模式不支持/);
+  await assert.rejects(host.command(6, Uint8Array.of(1, 2, 3, 4)), /无线配置模式不支持/);
+  await assert.rejects(host.command(7, Uint8Array.of(0)), /无线配置模式不支持/);
+  assert.equal(sent, 0, 'unsupported wireless commands must never reach the receiver');
+
+  // Wired devices keep the 3 s timeout and the full command set.
+  host.device = {
+    opened: true,
+    productId: 0x5286,
+    async sendReport(id, b) {
+      sent++;
+      const out = new Uint8Array(64), v = new DataView(out.buffer);
+      out.set([b[0] | 128, b[1]]);
+      host.input({ reportId: 0, data: v });
+    },
+  };
+  assert.equal(host.wireless, false);
+  assert.equal(host.commandTimeout(), 3000);
+  await host.rebootUF2();
+  assert.equal(sent, 1);
+
+  // Unknown PID / missing productId stays on the wired defaults.
+  host.device = { opened: true, async sendReport() {} };
+  assert.equal(host.productId, null);
+  assert.equal(host.wireless, false);
+});
+
+test('wireless timeout reports the NORMAL Left+Right+Up activation combo and 60 s exit', async () => {
+  const host = new HitboxHID();
+  host.timeoutMs = 25;
+  host.device = { opened: true, productId: 0x5287, async sendReport() {} };
+  const started = Date.now();
+  await assert.rejects(host.command(1), (error) => {
+    assert.match(error.message, /超时/);
+    assert.match(error.message, /NORMAL/);
+    assert.match(error.message, /左\+右\+上/);
+    assert.match(error.message, /3 秒/);
+    assert.match(error.message, /60 秒/);
+    assert.match(error.message, /接 USB 重启/);
+    return true;
+  });
+  assert.ok(Date.now() - started < 3000, 'test override must drive the configured timeout');
+});
+
+test('wireless CAFE:5287 forwards 01/02/03/04/08 through compiled C host while 05/06/07 stay blocked', async () => {
+  const child = spawn(resolve(root, 'build/journal_test'), ['--hid']);
+  const host = new HitboxHID();
+  let frames = 0;
+  child.stdout.on('data', (buffer) => {
+    assert.equal(buffer.length, 64);
+    host.input({ reportId: 0, data: new DataView(buffer.buffer, buffer.byteOffset, 64) });
+  });
+  host.device = {
+    opened: true,
+    productId: 0x5287,
+    async close() {
+      this.opened = false;
+    },
+    async sendReport(id, b) {
+      assert.equal(id, 0);
+      assert.equal(b.length, 64);
+      frames++;
+      child.stdin.write(b);
+    },
+  };
+  try {
+    assert.equal(host.wireless, true);
+    assert.equal((await host.refresh())[5], 0);
+    await assert.rejects(host.readConfig(), /尚未配置/);
+    const telemetry = await host.telemetry();
+    assert.equal(telemetry.version, 1);
+    assert.equal(telemetry.source, 'external_ain');
+    assert.equal(telemetry.mv, 3810);
+    assert.equal(telemetry.percent, 65);
+    const monitor = await host.monitor(true);
+    assert.equal(monitor[2], 4);
+    assert.equal(monitor[11], 87);
+    for (const p of profiles) {
+      const data = Uint8Array.of(...encodeHardware(p), ...layoutMetadata(p));
+      await host.writeConfig(data);
+      assert.deepEqual(await host.readConfig(), data);
+    }
+    const before = frames;
+    await assert.rejects(host.rebootUF2(), /无线配置模式不支持/);
+    await assert.rejects(host.erase(), /无线配置模式不支持/);
+    await assert.rejects(host.radioRead(), /无线配置模式不支持/);
+    await assert.rejects(host.radioWrite('12345678', '9a', [4, 42, 72]), /无线配置模式不支持/);
+    assert.equal(frames, before, 'rejected commands must not be forwarded to the receiver');
+    // The blocked erase/reboot/radio calls must not have touched the keyboard state.
+    const last = profiles[1];
+    assert.deepEqual(
+      await host.readConfig(),
+      Uint8Array.of(...encodeHardware(last), ...layoutMetadata(last)),
+    );
+    await host.monitor(false);
+    await host.disconnect();
+  } finally {
+    child.stdin.end();
+    child.kill();
+  }
+});
+
 test('telemetry parser decodes versioned voltage, validity, source and age', () => {
   const bytes = new Uint8Array(TELEMETRY_LENGTH);
   bytes.set([1, 0x3f, 0x0f, 1, 1, 0xff]);
@@ -455,10 +587,11 @@ test('telemetry returns null on legacy firmware and keeps old commands working',
   assert.equal(monitor[11], 65);
 });
 
-test('WebHID filters accept composite and legacy PIDs via vendor usage collection', async () => {
+test('WebHID filters accept composite, wireless and legacy PIDs via vendor usage collection', async () => {
   assert.deepEqual(
     HID_DEVICE_FILTERS.map((f) => [f.vendorId, f.productId, f.usagePage, f.usage]),
     [
+      [0xcafe, 0x5287, 0xff00, 1],
       [0xcafe, 0x5286, 0xff00, 1],
       [0xcafe, 0x5285, 0xff00, 1],
       [0xcafe, 0x5284, 0xff00, 1],
@@ -466,7 +599,7 @@ test('WebHID filters accept composite and legacy PIDs via vendor usage collectio
   );
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   try {
-    for (const pid of [0x5286, 0x5285, 0x5284]) {
+    for (const pid of [0x5287, 0x5286, 0x5285, 0x5284]) {
       let requested = null;
       const host = new HitboxHID();
       Object.defineProperty(host, 'device', {
@@ -484,6 +617,7 @@ test('WebHID filters accept composite and legacy PIDs via vendor usage collectio
               return [{
                 opened: false,
                 pid,
+                productId: pid,
                 async open() { this.opened = true; },
                 async close() { this.opened = false; },
                 addEventListener() {},
@@ -514,6 +648,7 @@ test('WebHID filters accept composite and legacy PIDs via vendor usage collectio
         ),
       );
       assert.equal(host.device.pid, pid);
+      assert.equal(host.wireless, pid === WIRELESS_RECEIVER_PID);
       assert.equal(host.info.length, 33);
       await host.disconnect();
       assert.equal(host.device, null);
@@ -674,6 +809,21 @@ test('v3 transport falls back to legacy percentage when command 0x08 is unsuppor
   assert.equal(legacy.rawMillivolts, null);
   assert.equal(legacy.calibratedMillivolts, null);
   assert.equal(legacy.sampleAgeSec, null);
+});
+
+test('v3 transport exposes wireless receiver mode for CAFE:5287 only', () => {
+  const device = new V3Device();
+  device.hid.device = { opened: true, productId: 0x5287 };
+  assert.equal(device.wireless, true);
+  assert.equal(device.productId, 0x5287);
+  device.hid.device = { opened: true, productId: 0x5286 };
+  assert.equal(device.wireless, false);
+  assert.equal(device.productId, 0x5286);
+  device.hid.device = { opened: true };
+  assert.equal(device.productId, null);
+  assert.equal(device.wireless, false);
+  device.hid.device = null;
+  assert.equal(device.wireless, false);
 });
 
 function bound(p,id) {

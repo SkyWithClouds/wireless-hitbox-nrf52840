@@ -555,9 +555,11 @@ function apply(){
  const saveAs=choose?`<div id="copyFields" hidden>${field('副本名称','<input id="copyName" aria-label="副本名称" value="'+html(copyName)+'" maxlength="24">')}<small id="badName" class="error" hidden>名称为空或已存在。</small></div>`:'';
  const actionRows=conv.actionMap.map(e=>`<tr><td>${html(labelOf(byId(board.keys,e.id)||{}))} · ${html(e.id)}</td><td>${html(e.output)}</td><td>${html(Array.isArray(e.outputs)?(e.outputs.join(' + ')||'禁用'):'—')}</td></tr>`).join('');
  const usbMode=usbModeForMode(state.mode);
+ const wirelessTarget=note('无线接收器 CAFE:5287 输出固定为 XInput，不会随本配置改变；USB 模式只影响键盘直连 USB（TX 直连）时的协议。配置经无线转发：写入后先逐字节回读校验，退出配置模式（断开后 60 秒无新命令，或键盘接 USB / 断电重启）后生效；配置期间游戏暂停。不支持重启、擦除或修改配对。若读写超时，请在键盘 NORMAL 模式下同时按住物理 左+右+上 3 秒重新激活。测试版功能，无加密。','warn');
+ const targetNote=device.wireless?wirelessTarget:note('本体将使用 '+usbModeLabel(usbMode)+'。更改协议后请重新插拔 USB。不会更改接收器 USB 输出模式。','warn');
  const desc=`<p>目标　设备 · ${html(deviceDisplayName())} · 固件 ${html(firmwareVersion())} · 代数 ${generationOf()}</p>
  <h3>布局「${html(draft.name)}」 · ${modes[state.mode]}</h3>
- ${note('本体将使用 '+usbModeLabel(usbMode)+'。更改协议后请重新插拔 USB。不会更改接收器 USB 输出模式。','warn')}
+ ${targetNote}
  <details open><summary>映射摘要与逻辑动作转换（${conv.actionMap.length} 键） ▾</summary><div class="diff"><table><thead><tr><th>实体键</th><th>目标输出</th><th>逻辑动作</th></tr></thead><tbody>${actionRows}</tbody></table></div></details>
  ${table(diffs)||note('与设备当前已确认配置一致。','good')}
  ${saveAs}${changed&&!same(localDiff,diffs)?'<details><summary>同时保存的本地改动 ▾</summary>'+table(localDiff)+'</details>':''}
@@ -592,6 +594,7 @@ async function commitApply(name,changed){
   const validation=validateProfile(profile,pselResetMask);
   if(validation.length)throw Error('回读配置校验失败：'+validation.map(e=>e.path+' '+e.message).join('; '));
   setApplied(profile,generationOf(deviceInfo),'write');
+  linkIssue=null;
   const canonical=copy(applied.layout);
   canonical.name=profile.meta.name;
   assignDraft(canonical);
@@ -600,9 +603,14 @@ async function commitApply(name,changed){
   saveLocal();
   close();clearTest();render();
   const modeChanged=conv.usbMode!==previousUsb;
-  toast('写入、逐字节回读与校验完成 · 固件代数 '+applied.generation+(modeChanged?' · USB 模式已切换为 '+usbModeLabel(conv.usbMode)+'，请重新插拔 USB 生效':''));
+  const wireless=device.wireless;
+  toast('写入、逐字节回读与校验完成 · 固件代数 '+applied.generation+
+   (wireless
+    ? ' · 无线配置在退出配置模式后生效（断开后 60 秒无新命令，或键盘接 USB / 断电重启）'+(modeChanged?' · 键盘直连 USB 模式改为 '+usbModeLabel(conv.usbMode)+'（接收器仍固定 XInput）':'')
+    : modeChanged?' · USB 模式已切换为 '+usbModeLabel(conv.usbMode)+'，请重新插拔 USB 生效':''));
  }catch(error){
   idx=prevIdx;draft.name=prevName;state.saved=prevSaved;undo=prevUndo;redo=prevRedo;
+  linkIssue=error.message||String(error);
   try{
    if(device.connected){const rb=await device.readConfig();deviceInfo=device.info;updatePselMask(deviceInfo);const p=decodeProfile(rb);setApplied(p,generationOf(deviceInfo),'recover-read');}
   }catch{if(device.connected){applied=null;sync();}}
@@ -648,7 +656,8 @@ function modeSettings(){
  return `<section class="panel topSettings">
  <div class="setup">${mode}${choose}${options}</div>
  ${isPreview()?'<div class="preview">正在预览 '+modes[m]+' 键位（仅预览），仅保存在本地，不能写入 v1 设备或生成 UF2。</div>':''}
- <div class="hint">${note(modeNote,'info')}</div></section>`;
+ <div class="hint">${note(modeNote,'info')}</div>
+ <div class="hint">${note('无线配置（测试版，CAFE:5287 接收器）：键盘无需接 USB，在 NORMAL 模式下同时按住物理 左+右+上 3 秒激活配置（暂停游戏）；60 秒无新命令或键盘接 USB 重启退出，退出后新配置生效。仅支持读取、写入、监控和遥测，不支持重启、擦除或修改配对；无加密。','info')}</div></section>`;
 }
 const pretty=v=>({'×':'× 叉键','○':'○ 圆圈','□':'□ 方块','△':'△ 三角'})[v]||v;
 const labelOf=k=>({UP:'↑ 上',DOWN:'↓ 下',LEFT:'← 左',RIGHT:'→ 右'})[k.action]||k.label;
@@ -1005,7 +1014,7 @@ function energy(){
  ${field('无操作时进入深睡眠',select('sleep',sleepOptions(),state.sleep,'休眠时间'))}</div>
  <div class="hint">${note('连接偏好仅作为本地预览保存，v1 本体不保存；休眠时间会写入配置页 deep_sleep_min。')}</div>
  <div class="hint">${note(wiredProtocolNote(),'info')}</div></div>
- <div class="grid"><div class="panel block columns"><div class="spread"><h2>本体电池</h2><span class="chip">${device.connected?'设备遥测':'未连接'}</span></div><div id="reading"></div>
+ <div class="grid"><div class="panel block columns"><div class="spread"><h2>本体电池</h2><span class="line"><span class="chip">${device.connected?'设备遥测':'未连接'}</span>${btn('telemetry','刷新遥测','small','',!device.connected)}</span></div><div id="reading"></div>
  <div id="telemetryNote"></div>
  </div><div class="panel block columns"><h2>估算设置</h2>
  ${field('显示方式',select('unit',[['default','默认 · 七点分段曲线'],['custom','自定义 · 标定电压'],['volt','仅显示检测电压']],state.unit,'显示方式'))}
@@ -1228,6 +1237,15 @@ function command(a){
  const commands={setBoot,
   new:()=>newDialog(),inspect,list:()=>{releaseAll();showList=!showList;render()},
   wasd:()=>directionSet(['W','S','A','D']),arrows:()=>directionSet(dirs),save:()=>saveDialog(),apply,undo:()=>step(true),redo:()=>step(false),backup,restoreLayout,import:()=>$('#v3file').click(),uf2:generateUF2,advanced:openAdvanced,readDevice:readDeviceToDraft,monitor:toggleRealMonitor,
+  telemetry:async()=>{
+   if(deviceBusy||!device.connected)return;
+   deviceBusy=true;renderConnectionUi();
+   try{
+    const reading=await refreshTelemetry();
+    if(!reading||reading.available===false){linkIssue=reading?.error||'设备未返回遥测';toast('遥测读取失败：'+linkIssue);}
+    else{linkIssue=null;toast(device.wireless?'已刷新无线遥测（命令会延长配置模式 60 秒超时）':'遥测已刷新');}
+   }finally{deviceBusy=false;render();}
+  },
   disable:()=>bind('禁用'),clearBinding:()=>setCombo([]),defaultKey,
   release:()=>{releaseAll();if(view===3)render()},clearTest:()=>{clearTest();render()},
   calibrate:customizeCurve,defaultCurve:()=>confirmBox('恢复默认曲线','自定义标定点将被清除。','恢复',()=>{edit(()=>{state.curve=curveV.slice();state.unit='default'})}),
@@ -1309,6 +1327,7 @@ let telemetryTimer=null;
 let pselResetMask=0n;
 let deviceBusy=false;
 let realMonitor={active:false,report:null,error:null};
+let linkIssue=null;
 
 function rawBinding(m,id,data=draft){return normalizeOutputs(data?.maps?.[m]?.[id]);}
 function transformedList(list,opts=state){return normalizeOutputs(list).map(v=>transformed(v,opts));}
@@ -1325,12 +1344,14 @@ function removeOut(index){
 function deviceCompatIssues(conv){
  if(!device.connected||!(wiredDevicePid()===0x5284||device.info?.[0]===1&&device.info[1]===0))return [];
  const c=conv||convertDraftToProfile(draft,state,pselResetMask);
- if(c.usbMode==='xinput'||c.requiresExtension)return ['请先升级本体固件，再应用 XInput、组合键或重复映射。'];
+ if(c.usbMode==='xinput'||c.requiresExtension)return [device.wireless?'请先升级键盘固件，再应用 XInput、组合键或重复映射。':'请先升级本体固件，再应用 XInput、组合键或重复映射。'];
  return [];
 }
 function stockCuts(){return draft?.kind==='custom'?(draft.stock?.cuts||[]):(stockBoards[draft?.kind]?.cuts||[]);}
 function safeName(name){return String(name||'hitbox').replace(/[^\p{L}\p{N}-]+/gu,'_');}
-function usesOldClock(){const s=draft.board.shell;return Boolean(draft.hardware?.lf_xtal&&s.w===200&&s.h===100&&([18,19].includes(board.keys.length)||String(draft.name||'').toLowerCase().includes('20cm')));}
+function is20cmBoard(){const s=draft.board.shell;return s.w===200&&s.h===100&&([18,19].includes(board.keys.length)||String(draft.name||'').toLowerCase().includes('20cm'));}
+function usesOldClock(){return Boolean(draft.hardware?.lf_xtal&&is20cmBoard());}
+const NICE_NANO_20CM_WARNING='20cm 板常用 nice!nano 0.6.0 引导程序，其 UF2 引导盘的可写范围不包含 0xE9000/0xEA000 配置页，完整配置 UF2 可能被拒绝或写入失败。推荐先刷普通 v2_tx_nrf52840_universal.uf2，再打开本页连接设备用网页写入配置；若仍要生成完整配置 UF2 请确认。';
 function saveBlob(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);}
 function formatTime(ts){if(!ts)return '—';try{return new Date(ts).toLocaleString('zh-CN',{hour12:false})}catch{return String(ts)}}
 function deviceDisplayName(){return device.hid.device?.productName||'Hitbox 配置接口';}
@@ -1417,6 +1438,7 @@ function wiredDevicePid(){const d=device.hid.device;if(!d)return null;const pid=
 function wiredProtocolNotice(){
  if(!device.connected)return null;
  const pid=wiredDevicePid();
+ if(pid===0x5287)return {cls:'good',text:'CAFE:5287 无线 XInput 接收器 · 输出固定为 XInput（网页不可更改）；配置与监控经无线转发到键盘。请在键盘 NORMAL 模式下同时按住物理 左+右+上 3 秒激活配置（暂停游戏）；60 秒无新命令或键盘接 USB 重启后退出，退出后新配置生效；写入后先回读校验。不支持重启、擦除或修改配对。测试版近距离功能，无加密。'};
  if(pid===0x5286)return {cls:'good',text:'CAFE:5286 有线连接 · XInput + WebHID · 当前 USB 输出为 XInput。更改 USB 模式后请重新插拔。'};
  if(pid===0x5285)return {cls:'good',text:'CAFE:5285 有线连接 · HID + WebHID · 当前 USB 输出为 Generic HID（方向帽 + Button 1–19）。更改 USB 模式后请重新插拔。'};
  if(pid===0x5284)return {cls:'warn',text:'CAFE:5284 旧版连接 · 配置仍可读取，但仅支持原有 HID 单输出映射；XInput、组合键、解除输出或重复映射需新版固件（CAFE:5285 HID / 5286 XInput）。'};
@@ -1424,6 +1446,7 @@ function wiredProtocolNotice(){
 }
 function wiredProtocolNote(){
  const pid=device.connected?wiredDevicePid():null;
+ if(pid===0x5287)return '已连接 CAFE:5287 无线 XInput 接收器（测试版，无加密）：接收器输出固定为 XInput，不受键盘 usb_mode 影响；配置、遥测与按键监控经无线转发到键盘。键盘无需接 USB：在 NORMAL 模式下同时按住物理 左+右+上 3 秒激活配置（暂停游戏），60 秒无新命令或键盘接 USB 重启后退出，退出后新配置生效；写入后先回读校验。不支持重启、擦除或修改配对。';
  if(pid===0x5284)return '当前连接 CAFE:5284 旧版固件：配置仍可读取，但只支持原有 HID 单输出映射；XInput、组合键、解除输出或重复映射需新版固件（CAFE:5285 HID / 5286 XInput）。';
  if(pid===0x5286)return '已连接 XInput 手柄，可同时使用网页配置。';
  if(pid===0x5285)return '已连接 Generic HID 手柄。切换到 XInput 后请重新插拔 USB。';
@@ -1431,12 +1454,12 @@ function wiredProtocolNote(){
 }
 function renderConnectionUi(){
  const pid=device.connected?wiredDevicePid():null;
- const protocol=pid===0x5286?' · XInput + WebHID':pid===0x5285?' · HID + WebHID':pid===0x5284?' · 旧版 WebHID':'';
+ const protocol=pid===0x5287?' · 无线 XInput 接收器 + WebHID':pid===0x5286?' · XInput + WebHID':pid===0x5285?' · HID + WebHID':pid===0x5284?' · 旧版 WebHID':'';
  const el=$('#connStatus');if(el)el.textContent=device.connected?`已连接 · ${deviceDisplayName()} · 固件 ${firmwareVersion()}${protocol}`:(applied?`未连接 · 上次设备确认 ${formatTime(applied.readAt)}`:'设备未连接');
  const b=$('#connectBtn');if(b){b.textContent=device.connected?'断开连接':'连接设备';b.disabled=deviceBusy;}
  const notice=$('#wiredNotice');
  if(notice){
-  const info=wiredProtocolNotice();
+  const info=linkIssue?{cls:'warn',text:linkIssue}:wiredProtocolNotice();
   if(info){notice.hidden=false;notice.className='wiredNotice '+info.cls;notice.textContent=info.text;}
   else{notice.hidden=true;notice.className='wiredNotice';notice.textContent='';}
  }
@@ -1449,6 +1472,7 @@ async function refreshTelemetry(){if(!device.connected){telemetry=null;return nu
 function stopTelemetryPolling(){if(telemetryTimer){clearInterval(telemetryTimer);telemetryTimer=null;}}
 function startTelemetryPolling(){
  stopTelemetryPolling();
+ if(device.wireless)return;
  telemetryTimer=setInterval(async()=>{
   if(!device.connected||deviceBusy)return;
   try{
@@ -1467,14 +1491,16 @@ async function toggleConnection(){
  if(deviceBusy)return;
  if(device.connected){
   deviceBusy=true;renderConnectionUi();
-  try{await device.disconnect();}finally{deviceBusy=false;stopTelemetryPolling();deviceInfo=null;telemetry=null;pselResetMask=0n;realMonitor.active=false;realMonitor.report=null;render();}
+  const wasWireless=device.wireless;
+  try{await device.disconnect();}finally{deviceBusy=false;stopTelemetryPolling();deviceInfo=null;telemetry=null;pselResetMask=0n;realMonitor.active=false;realMonitor.report=null;linkIssue=null;render();
+   if(wasWireless)toast('已断开无线配置会话；60 秒无新命令或键盘接 USB / 断电重启后退出配置模式并生效');}
   return;
  }
- deviceBusy=true;renderConnectionUi();
+ deviceBusy=true;linkIssue=null;renderConnectionUi();
  try{
   const info=await device.connect();
   if(!info){toast('已取消选择设备');return;}
-  deviceInfo=info;updatePselMask(info);
+  linkIssue=null;deviceInfo=info;updatePselMask(info);
   if(info[5]){
    try{
     const payload=await device.readConfig();deviceInfo=device.info;updatePselMask(deviceInfo);
@@ -1489,8 +1515,8 @@ async function toggleConnection(){
    }
   }else{applied=null;sync();toast('已连接，设备尚未配置');}
   await refreshTelemetry();
-  startTelemetryPolling();
- }catch(error){if(device.connected){applied=null;sync();}toast(error.message||String(error));deviceInfo=null;telemetry=null;stopTelemetryPolling();}
+  if(device.wireless)stopTelemetryPolling();else startTelemetryPolling();
+ }catch(error){if(device.connected){applied=null;sync();}linkIssue=error.message||String(error);toast(linkIssue);deviceInfo=null;telemetry=null;stopTelemetryPolling();}
  finally{deviceBusy=false;render();}
 }
 async function readDeviceToDraft(){
@@ -1505,8 +1531,9 @@ async function readDeviceToDraft(){
   const validation=validateProfile(profile,pselResetMask);
   if(validation.length)throw Error(validation.map(e=>e.path+' '+e.message).join('; '));
   setApplied(profile,generationOf(deviceInfo),'read');
+  linkIssue=null;
   if(adoptLayout(v1ProfileToLayout(profile),'设备配置'))toast('已读取设备配置到编辑稿');
- }catch(error){if(device.connected){applied=null;sync();}toast(error.message||String(error));}
+ }catch(error){if(device.connected){applied=null;sync();}linkIssue=error.message||String(error);toast(linkIssue);}
  finally{deviceBusy=false;render();}
 }
 function adoptLayout(layout,source,quiet=false){
@@ -1522,6 +1549,7 @@ function generateUF2(){
  const conv=convertDraftToProfile(draft,state,pselResetMask),issues=configIssues(conv);
  if(issues.length)return showIssuesDialog('无法生成离线 UF2',issues);
  if(usesOldClock()&&!confirm('此 20cm 配置使用外部晶振。已确认板上装有 32.768 kHz 晶振？'))return;
+ if(is20cmBoard()&&!confirm(NICE_NANO_20CM_WARNING))return;
  try{
   const app=globalThis.__hitboxBin;
   if(!app)throw Error('未找到内置 Universal TX BIN');

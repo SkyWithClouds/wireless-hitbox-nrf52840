@@ -232,11 +232,17 @@ function configBytes() {
   return { hw, layout, payload };
 }
 function connectState(connected) {
+  const wireless = connected && hid.wireless;
   $('#status-dot').classList.toggle('online', connected);
-  $('#status-text').textContent = connected ? 'WebHID 已连接' : '设备未连接';
+  $('#status-text').textContent = connected ? (wireless ? 'WebHID 已连接 · 无线接收器' : 'WebHID 已连接') : '设备未连接';
   $('#device-name').textContent = connected ? hid.device.productName || 'nRF52840 Universal TX' : '尚未连接';
-  for (const id of ['monitor', 'save-device', 'read-device', 'reboot', 'erase', 'radio-read', 'radio-save'])
+  for (const id of ['monitor', 'save-device', 'read-device'])
     $(`#${id}`).disabled = !connected;
+  // CAFE:5287 rejects reboot, erase and pairing commands: keep them unreachable.
+  for (const id of ['reboot', 'erase', 'radio-read', 'radio-save'])
+    $(`#${id}`).disabled = !connected || wireless;
+  $('#wireless-note').hidden = !wireless;
+  $('#radio-wireless').hidden = !wireless;
 }
 let timer,
   busy = false,
@@ -256,7 +262,8 @@ function showInfo() {
     v.getUint32(6, true) +
     ' · 电量 ' +
     info[24] +
-    '%';
+    '%' +
+    (hid.wireless ? ' · CAFE:5287 无线 XInput 接收器（输出固定 XInput，配置经无线转发）' : '');
   validate();
 }
 function showRadio(p) {
@@ -341,6 +348,8 @@ function deviceAction(id, fn) {
       showInfo();
     } catch (e) {
       notify(e.message);
+      if (id === 'connect' || id === 'read-device' || id === 'save-device')
+        $('#device-info').textContent = e.message;
     } finally {
       busy = false;
       $('main').inert = false;
@@ -376,7 +385,12 @@ deviceAction('connect', async () => {
   connectState(true);
   $('#connect span').textContent = '断开连接';
   showInfo();
-  showRadio(await hid.radioRead());
+  if (hid.wireless) {
+    // Wireless XInput receiver: pairing is read-only/unsupported over RF.
+    notify('已连接 CAFE:5287 无线 XInput 接收器：不支持重启、擦除或修改配对');
+  } else {
+    showRadio(await hid.radioRead());
+  }
   render();
   if (hid.info[5]) {
     if (keepLocal || isDirty()) notify('已保留当前编辑。可在「设备」中读取板上配置。');
@@ -607,28 +621,37 @@ $('#monitor').onclick = async () => {
   $('#monitor span').textContent = '停止按键监控';
   poll();
 };
+const WIRELESS_UNSUPPORTED = '无线配置模式不支持重启、擦除或修改无线配对；仅支持读取、写入、按键监控与遥测。';
 deviceAction('save-device', async () => {
   if (validate().length) throw Error('请先修复配置错误');
   if (usesOldClock() && !confirm('此 20cm 配置使用外部晶振。已确认板上装有 32.768 kHz 晶振？')) return;
   if (!confirm('确认实际接线和电源引脚？使用 P0.09/10 时，电池启动会将 NFC 引脚切换为 GPIO。')) return;
   await hid.writeConfig(configBytes().payload);
   markSaved();
-  notify('Flash 写入及逐字节回读完成');
+  notify(hid.wireless
+    ? '无线写入及逐字节回读校验完成；退出配置模式（断开后 60 秒无新命令，或键盘接 USB / 断电重启）后生效'
+    : 'Flash 写入及逐字节回读完成');
 });
 deviceAction('read-device', async () => load(decodeProfile(await hid.readConfig())));
 deviceAction('reboot', async () => {
+  if (hid.wireless) throw Error(WIRELESS_UNSUPPORTED);
   if (!confirm('确定重启进入 UF2 引导模式？')) return;
   await hid.rebootUF2();
   notify('正在进入 UF2 Bootloader');
 });
 deviceAction('erase', async () => {
+  if (hid.wireless) throw Error(WIRELESS_UNSUPPORTED);
   if (confirm('擦除两页板卡配置？无线配对信息将保留。')) {
     await hid.erase();
     notify('板卡配置已擦除');
   }
 });
-deviceAction('radio-read', async () => showRadio(await hid.radioRead()));
+deviceAction('radio-read', async () => {
+  if (hid.wireless) throw Error(WIRELESS_UNSUPPORTED);
+  showRadio(await hid.radioRead());
+});
 deviceAction('radio-save', async () => {
+  if (hid.wireless) throw Error(WIRELESS_UNSUPPORTED);
   const channels = $('#derive').checked ? null : [0, 1, 2].map((i) => $('#radio-ch' + i).valueAsNumber);
   if (!confirm('更改配对页会中断与旧接收器的连接。确认双方参数一致？')) return;
   showRadio(await hid.radioWrite($('#radio-base').value, $('#radio-prefix').value, channels));
@@ -642,6 +665,7 @@ $('#download-uf2').onclick = async () => {
   try {
     if (validate().length) throw Error('配置校验未通过');
     if (usesOldClock() && !confirm('此 20cm 配置使用外部晶振。已确认板上装有 32.768 kHz 晶振？')) return;
+    if (is20cmBoard() && !confirm(NICE_NANO_20CM_WARNING)) return;
     const { hw, layout } = configBytes();
     let app = bundledBin;
     if (!app) {
@@ -759,11 +783,16 @@ function selectKey(index) {
   render();
   if (matchMedia('(max-width: 820px)').matches) $('aside').scrollIntoView({block:'nearest'});
 }
-function usesOldClock() {
+function is20cmBoard() {
   const board = profile.layout.board;
-  return profile.hardware.lf_xtal && board.width === 200 && board.height === 100 &&
-    (profile.keys.length === 19 || profile.meta.name.toLowerCase().includes('20cm'));
+  return board.width === 200 && board.height === 100 &&
+    ([18, 19].includes(profile.keys.length) || profile.meta.name.toLowerCase().includes('20cm'));
 }
+function usesOldClock() {
+  return profile.hardware.lf_xtal && is20cmBoard();
+}
+const NICE_NANO_20CM_WARNING =
+  '20cm 板常用 nice!nano 0.6.0 引导程序，其 UF2 引导盘的可写范围不包含 0xE9000/0xEA000 配置页，完整配置 UF2 可能被拒绝或写入失败。推荐先刷普通 v2_tx_nrf52840_universal.uf2，再打开本页连接设备用网页写入配置；若仍要生成完整配置 UF2 请确认。';
 $('#use-rc').onclick = () => {
   profile.hardware.lf_xtal = false;
   render();

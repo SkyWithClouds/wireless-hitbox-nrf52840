@@ -9,11 +9,26 @@ const statuses = [
   'Flash 校验失败',
   '未知命令',
   '设备忙',
+  '请在键盘普通模式同时按住左、右、上 3 秒，松开后重试无线配置。',
+  '无线配置响应超时，请靠近接收器并重新连接。若刚写入配置，请先读回检查。',
 ];
 export const TELEMETRY_LENGTH = 16;
+// CAFE:5287 is the wireless XInput receiver build: interface 0 is XUSB and
+// interface 1 is this vendor-defined WebHID collection. It only forwards the
+// wired protocol's commands 1 (info), 2 (read), 3 (write), 4 (monitor) and
+// 8 (telemetry) to the keyboard's temporary configuration mode; reboot,
+// erase and radio/pairing commands are rejected and never forwarded.
+export const WIRELESS_RECEIVER_PID = 0x5287;
+// Each command crosses WebHID -> AT32 -> SPI -> nRF bridge -> RF -> keyboard
+// and back, so the web signalling timeout must stay strictly above 3 s.
+export const WIRELESS_COMMAND_TIMEOUT_MS = 5000;
+export const COMMAND_TIMEOUT_MS = 3000;
+export const WIRELESS_UNSUPPORTED_COMMANDS = [5, 6, 7];
+const wirelessCommandNames = { 5: '重启到 UF2 引导', 6: '擦除配置', 7: '读取或修改无线配对' };
 // Composite wired firmware uses a new PID so Windows cannot reuse a cached
 // single-interface configuration; old CAFE:5284 devices remain selectable.
 export const HID_DEVICE_FILTERS = [
+  { vendorId: 0xcafe, productId: 0x5287, usagePage: 0xff00, usage: 1 },
   { vendorId: 0xcafe, productId: 0x5286, usagePage: 0xff00, usage: 1 },
   { vendorId: 0xcafe, productId: 0x5285, usagePage: 0xff00, usage: 1 },
   { vendorId: 0xcafe, productId: 0x5284, usagePage: 0xff00, usage: 1 },
@@ -60,6 +75,26 @@ export class HitboxHID {
   pending = null;
   info = null;
   telemetrySupported = null;
+  // Optional test override; production always derives the timeout from the PID.
+  timeoutMs = null;
+  get productId() {
+    const pid = Number(this.device?.productId);
+    return Number.isFinite(pid) ? pid : null;
+  }
+  get wireless() {
+    return this.productId === WIRELESS_RECEIVER_PID;
+  }
+  commandTimeout() {
+    return this.timeoutMs ?? (this.wireless ? WIRELESS_COMMAND_TIMEOUT_MS : COMMAND_TIMEOUT_MS);
+  }
+  rejectUnsupported(cmd) {
+    if (this.wireless && WIRELESS_UNSUPPORTED_COMMANDS.includes(cmd))
+      throw Error(
+        '无线配置模式不支持' +
+          (wirelessCommandNames[cmd] || '该命令') +
+          '；仅支持读取信息、读取或写入配置、按键监控与遥测（无线配对保持不变）。',
+      );
+  }
   async connect() {
     if (!navigator.hid) throw Error('WebHID 需要支持该功能的 Chrome 或 Edge 安全上下文');
     const devices = await navigator.hid.requestDevice({
@@ -90,6 +125,7 @@ export class HitboxHID {
   };
   async command(cmd, payload = new Uint8Array(), length = 0) {
     if (!this.device?.opened) throw Error('尚未连接设备');
+    this.rejectUnsupported(cmd);
     if (this.pending) throw Error('设备忙');
     const seq = this.seq++ & 255,
       frame = new Uint8Array(FRAME);
@@ -99,7 +135,17 @@ export class HitboxHID {
     try {
       return await new Promise((resolve, reject) => {
         this.pending = { cmd, seq, length, resolve, reject };
-        timer = setTimeout(() => reject(Error('设备响应超时')), 3000);
+        timer = setTimeout(
+          () =>
+            reject(
+              Error(
+                this.wireless
+                  ? '无线配置响应超时：请在键盘 NORMAL 模式下同时按住物理 左+右+上 3 秒激活配置（暂停游戏），保持近距离后重试；60 秒无新命令或键盘接 USB 重启会自动退出配置模式'
+                  : '设备响应超时',
+              ),
+            ),
+          this.commandTimeout(),
+        );
         this.device.sendReport(0, frame).catch(reject);
       });
     } finally {
@@ -156,9 +202,11 @@ export class HitboxHID {
       throw Error('写入和回读不匹配');
   }
   rebootUF2() {
+    this.rejectUnsupported(5);
     return this.command(5, Uint8Array.of(0x42, 0x48, 0x42, 0x57));
   }
   async erase() {
+    this.rejectUnsupported(6);
     await this.command(6, Uint8Array.of(0x53, 0x41, 0x52, 0x45));
     await this.refresh();
     if (this.info[5]) throw Error('擦除失败');
@@ -180,9 +228,11 @@ export class HitboxHID {
     }
   }
   radioRead() {
+    this.rejectUnsupported(7);
     return this.command(7, Uint8Array.of(0), 12);
   }
   radioWrite(base, prefix, channels) {
+    this.rejectUnsupported(7);
     if (!/^(0x)?[0-9a-f]{1,8}$/i.test(base)) throw Error('请输入 1–8 位十六进制 ID');
     const id = parseInt(base, 16);
     if ([0, 0xffffffff, 0x37504248, 0x42485832].includes(id)) throw Error('该 ID 为保留值');

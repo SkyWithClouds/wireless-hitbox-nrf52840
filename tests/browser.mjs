@@ -26,6 +26,11 @@ try {
   page.on('console', (msg) => {
     if (msg.type() === 'error') console.error(msg.text());
   });
+  const dialogs = [];
+  page.on('dialog', (dialog) => {
+    dialogs.push(dialog.message());
+    dialog.accept();
+  });
   const file = join(await mkdtemp(join(tmpdir(), 'hitbox-')), '离线 配置器.html');
   await copyFile('dist/web-configurator/hitbox-advanced-configurator-offline.html', file);
   const standalone = pathToFileURL(file).href;
@@ -58,7 +63,18 @@ try {
     assert.equal(collidingPins, false, name + ' pin labels overlap');
     await page.click('[data-tab=device]');
     await page.click('#device-editor [data-open=firmware]');
+    const dialogStart = dialogs.length;
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download-uf2')]);
+    const exportDialogs = dialogs.slice(dialogStart);
+    const niceNanoWarning = exportDialogs.find((m) => /nice!nano/.test(m));
+    if (name === '20cm_nrf') {
+      assert.ok(niceNanoWarning, '20cm configured UF2 export must warn about nice!nano 0.6.0');
+      assert.match(niceNanoWarning, /0\.6\.0/);
+      assert.match(niceNanoWarning, /0xE9000/);
+      assert.match(niceNanoWarning, /可写范围/);
+      assert.match(niceNanoWarning, /普通/);
+      assert.match(niceNanoWarning, /网页写入/);
+    } else assert.equal(niceNanoWarning, undefined, 'other boards must not see the 20cm warning');
     await page.click('#firmware .close');
     const raw = await readFile(await download.path());
     const rows = inspectUF2(raw);
@@ -149,6 +165,7 @@ try {
   assert.deepEqual(errors, []);
   console.log('Offline Chromium: 18/17 keys, conflict, mobile and bundled UF2 export passed');
   await exerciseV3(browser);
+  await exerciseV3Wireless(browser);
 } finally {
   await browser.close();
 }
@@ -159,10 +176,12 @@ async function exerciseDevice(page) {
   const device = spawn('build/journal_test', ['--hid']);
   const reports = device.stdout[Symbol.asyncIterator]();
   let samples = 0;
+  const sentCommands = [];
   try {
     await page.exposeFunction('transferHid', async (id, bytes) => {
       assert.equal(id, 0);
       assert.equal(bytes.length, 64);
+      sentCommands.push(bytes[0]);
       device.stdin.write(Buffer.from(bytes));
       const frame = (await reports.next()).value;
       assert.equal(frame.length, 64);
@@ -188,13 +207,13 @@ async function exerciseDevice(page) {
           );
         },
       });
+      window.__legacyFake = fake;
       Object.defineProperty(navigator, 'hid', {
         value: {
           requestDevice: async ({ filters }) => (filters[0].usagePage === 0xff00 ? [fake] : []),
         },
       });
     });
-    page.on('dialog', (dialog) => dialog.accept());
     await page.click('#connect');
     await page.locator('#toast').filter({ hasText: '安全未配置' }).waitFor({ state: 'attached' });
     await page.click('[data-slot="18"] rect');
@@ -222,6 +241,47 @@ async function exerciseDevice(page) {
     await page.click('#connect');
     await page.locator('#status-text').filter({ hasText: '设备未连接' }).waitFor();
     assert.equal(await page.innerText('#status-text'), '设备未连接');
+
+    // Wireless XInput receiver CAFE:5287: read/write/monitor still work through
+    // the forwarded commands, while reboot/erase/radio stay unreachable.
+    await page.evaluate(() => {
+      window.__legacyFake.productId = 0x5287;
+      window.__legacyFake.productName = 'Simulated CAFE:5287 Wireless XInput';
+    });
+    sentCommands.length = 0;
+    await page.click('#connect');
+    await waitFor(page, () => document.querySelector('#status-text')?.textContent.includes('无线接收器'));
+    await waitFor(page, () => !document.querySelector('#wireless-note').hidden);
+    const wirelessNote = await page.innerText('#wireless-note');
+    assert.match(wirelessNote, /CAFE:5287/);
+    assert.match(wirelessNote, /固定为 XInput/);
+    assert.match(wirelessNote, /NORMAL/);
+    assert.match(wirelessNote, /左\+右\+上/);
+    assert.match(wirelessNote, /3 秒/);
+    assert.match(wirelessNote, /60 秒/);
+    assert.match(wirelessNote, /退出后新配置生效/);
+    assert.match(wirelessNote, /不支持重启、擦除或修改配对/);
+    assert.match(wirelessNote, /无加密/);
+    assert.equal(await page.isDisabled('#reboot'), true);
+    assert.equal(await page.isDisabled('#erase'), true);
+    assert.equal(await page.isDisabled('#radio-read'), true);
+    assert.equal(await page.isDisabled('#radio-save'), true);
+    assert.equal(await page.isDisabled('#save-device'), false);
+    assert.equal(await page.isDisabled('#read-device'), false);
+    assert.equal(await page.evaluate(() => document.querySelector('#radio-wireless').hidden), false);
+    await page.click('#save-device');
+    await page.locator('#toast').filter({ hasText: '退出配置模式' }).waitFor({ state: 'attached' });
+    assert.ok(sentCommands.includes(3), 'wireless write command 3 must be forwarded');
+    assert.ok(sentCommands.includes(2), 'wireless read-back command 2 must be forwarded');
+    assert.equal(sentCommands.some((c) => [5, 6, 7].includes(c)), false);
+    await page.click('#connect');
+    await waitFor(page, () => document.querySelector('#status-text')?.textContent === '设备未连接');
+    assert.equal(await page.isHidden('#wireless-note'), true);
+    assert.equal(await page.evaluate(() => document.querySelector('#radio-wireless').hidden), true);
+    await page.evaluate(() => {
+      delete window.__legacyFake.productId;
+      window.__legacyFake.productName = 'Simulated Universal Hitbox TX';
+    });
     console.log('Browser / simulated HID / C: capture, highlight, write, read and erase passed');
   } finally {
     device.stdin.end();
@@ -239,7 +299,11 @@ async function exerciseV3(browser) {
     errors.push(e);
     console.error(e);
   });
-  page.on('dialog', (dialog) => dialog.accept());
+  const dialogs = [];
+  page.on('dialog', (dialog) => {
+    dialogs.push(dialog.message());
+    dialog.accept();
+  });
   const file = join(await mkdtemp(join(tmpdir(), 'hitbox-v3-')), '离线 v3 配置器.html');
   await copyFile('dist/web-configurator/hitbox-configurator-offline.html', file);
   const standalone = pathToFileURL(file).href;
@@ -258,6 +322,11 @@ async function exerciseV3(browser) {
   assert.match(await page.innerText('#connStatus'), /设备未连接/);
   assert.ok(await page.evaluate(() => (globalThis.__hitboxAdvancedHtmlB64 || '').length > 1000));
   assert.equal(await page.evaluate(() => document.querySelectorAll('script[src],link[rel=stylesheet]').length), 0);
+  const settingsText = await page.innerText('#page');
+  assert.match(settingsText, /无线配置（测试版，CAFE:5287 接收器）/);
+  assert.match(settingsText, /左\+右\+上 3 秒/);
+  assert.match(settingsText, /60 秒无新命令/);
+  assert.match(settingsText, /不支持重启、擦除或修改配对/);
 
   // Official ProMicro preset + return to 20cm.
   await page.selectOption('#layout', '2');
@@ -311,6 +380,7 @@ async function exerciseV3(browser) {
 
   const app = await readFile('dist/v2_tx_nrf52840_universal/v2_tx_nrf52840_universal.bin');
   const blocks = Math.ceil(app.length / 256);
+  const uf2DialogStart = dialogs.length;
   const [uf2Download] = await Promise.all([
     page.waitForEvent('download'),
     (async () => {
@@ -318,6 +388,13 @@ async function exerciseV3(browser) {
       await page.click('[data-do="uf2"]');
     })(),
   ]);
+  const niceNano20cm = dialogs.slice(uf2DialogStart).find((m) => /nice!nano/.test(m));
+  assert.ok(niceNano20cm, 'v3 20cm configured UF2 export must warn about nice!nano 0.6.0');
+  assert.match(niceNano20cm, /0\.6\.0/);
+  assert.match(niceNano20cm, /0xE9000/);
+  assert.match(niceNano20cm, /可写范围/);
+  assert.match(niceNano20cm, /普通/);
+  assert.match(niceNano20cm, /网页写入/);
   const uf2 = await readFile(await uf2Download.path());
   const rows = inspectUF2(uf2);
   assert.equal(rows.length, blocks + 32);
@@ -531,6 +608,214 @@ async function exerciseV3(browser) {
       child.stdin.end();
       child.kill();
     }
+    await page.close();
+  }
+}
+// Wireless XInput receiver CAFE:5287: the same v3 configuration flow over the
+// forwarded 0x01/0x02/0x03/0x04/0x08 commands, local rejection of 0x05..0x07,
+// wireless-specific notices and the >3 s signalling timeout guidance.
+async function exerciseV3Wireless(browser) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, offline: true });
+  const errors = [];
+  page.on('pageerror', (e) => {
+    errors.push(e);
+    console.error(e);
+  });
+  page.on('dialog', (dialog) => dialog.accept());
+  const file = join(await mkdtemp(join(tmpdir(), 'hitbox-v3-wireless-')), '离线 v3 配置器.html');
+  await copyFile('dist/web-configurator/hitbox-configurator-offline.html', file);
+  const standalone = pathToFileURL(file).href;
+  const requests = [];
+  page.on('request', (request) => {
+    if (!request.url().startsWith('blob:')) requests.push(request.url());
+  });
+  const device = spawn('build/journal_test', ['--hid']);
+  const reports = device.stdout[Symbol.asyncIterator]();
+  const commands = [];
+  try {
+    await page.exposeFunction('transferWirelessHid', async (id, bytes) => {
+      assert.equal(id, 0);
+      assert.equal(bytes.length, 64);
+      commands.push(bytes[0]);
+      device.stdin.write(Buffer.from(bytes));
+      const frame = (await reports.next()).value;
+      assert.equal(frame.length, 64);
+      return Array.from(frame);
+    });
+    await page.goto(standalone);
+    page.setDefaultTimeout(5000);
+    await page.waitForSelector('.key');
+    await page.evaluate(() => {
+      const fake = Object.assign(new EventTarget(), {
+        productName: 'Simulated CAFE:5287 Wireless XInput',
+        vendorId: 0xcafe,
+        productId: 0x5287,
+        opened: false,
+        async open() {
+          this.opened = true;
+        },
+        async close() {
+          this.opened = false;
+        },
+        async sendReport(id, report) {
+          if (globalThis.__dropWireless) return;
+          const reply = Uint8Array.from(await window.transferWirelessHid(id, Array.from(report)));
+          this.dispatchEvent(
+            Object.assign(new Event('inputreport'), {
+              reportId: 0,
+              data: new DataView(reply.buffer),
+            }),
+          );
+        },
+      });
+      globalThis.__dropWireless = false;
+      Object.defineProperty(navigator, 'hid', {
+        configurable: true,
+        value: {
+          requestDevice: async ({ filters }) =>
+            filters[0]?.usagePage === 0xff00 ? [fake] : [],
+          addEventListener() {},
+          removeEventListener() {},
+        },
+      });
+    });
+
+    // Connect: CAFE:5287 notice, forwarded info + telemetry, no background polling.
+    await page.click('#connectBtn');
+    await waitFor(page, () => document.querySelector('#connStatus')?.textContent.includes('已连接'));
+    assert.match(await page.innerText('#connStatus'), /无线 XInput 接收器/);
+    await waitFor(
+      page,
+      () =>
+        !document.querySelector('#wiredNotice')?.hidden &&
+        /CAFE:5287/.test(document.querySelector('#wiredNotice')?.textContent || ''),
+    );
+    const notice = await page.innerText('#wiredNotice');
+    assert.match(notice, /输出固定为 XInput/);
+    assert.match(notice, /网页不可更改/);
+    assert.match(notice, /NORMAL/);
+    assert.match(notice, /左\+右\+上 3 秒/);
+    assert.match(notice, /60 秒无新命令/);
+    assert.match(notice, /退出后新配置生效/);
+    assert.match(notice, /不支持重启、擦除或修改配对/);
+    assert.match(notice, /无加密/);
+    await page.evaluate(() => {
+      const panel = document.querySelector('#system');
+      if (panel) panel.open = true;
+    });
+    await waitFor(page, () => document.querySelector('#reading')?.textContent.includes('3.810 V'));
+    assert.match(await page.innerText('#system'), /设备遥测 v1/);
+    await page.waitForTimeout(600);
+    assert.deepEqual(commands, [1, 8], 'wireless connect must not start 5 s telemetry polling');
+
+    // Apply dialog explains fixed-XInput receiver vs optional TX-direct USB mode.
+    await page.click('#apply');
+    await page.waitForSelector('#modal[open]');
+    const applyText = await page.innerText('#modal');
+    assert.match(applyText, /输出固定为 XInput/);
+    assert.match(applyText, /不会随本配置改变/);
+    assert.match(applyText, /左\+右\+上 3 秒/);
+    assert.match(applyText, /60 秒无新命令/);
+    assert.match(applyText, /不支持重启、擦除或修改配对/);
+    assert.match(applyText, /无加密/);
+    await page.click('#modal [data-do=commit]');
+    await waitFor(page, () =>
+      document.querySelector('#toast')?.textContent.includes('逐字节回读与校验完成'),
+    );
+    const writeToast = await page.innerText('#toast');
+    assert.match(writeToast, /退出配置模式后生效/);
+    assert.match(writeToast, /60 秒无新命令/);
+    await waitFor(page, () => !document.querySelector('#modal').open);
+    await waitFor(page, () => /与设备一致/.test(document.querySelector('#dock')?.textContent || ''));
+    assert.ok(commands.includes(3), 'write command 3 must be forwarded');
+    assert.ok(commands.includes(2), 'read-back command 2 must be forwarded');
+    assert.equal(commands.some((c) => [5, 6, 7].includes(c)), false);
+
+    // Manual telemetry refresh still works and is explicit about extending the session.
+    const beforeTelemetry = commands.length;
+    await page.click('[data-do="telemetry"]');
+    await waitFor(page, () => document.querySelector('#toast')?.textContent.includes('已刷新无线遥测'));
+    assert.ok(commands.length > beforeTelemetry);
+    assert.equal(commands.at(-1), 8);
+
+    // Explicit read-back into the editor and real-device monitor over the wireless path.
+    await page.click('#menu summary');
+    await page.click('[data-do="readDevice"]');
+    await waitFor(page, () =>
+      document.querySelector('#toast')?.textContent.includes('已读取设备配置到编辑稿'),
+    );
+    await page.click('[data-do="view-1"]');
+    await page.waitForSelector('#realInfo');
+    await page.click('[data-do="monitor"]');
+    await waitFor(page, () => {
+      const e = document.querySelector('#realInfo');
+      return e && /真机/.test(e.textContent) && /F1/.test(e.textContent);
+    });
+    await page.click('[data-do="monitor"]');
+    await waitFor(page, () =>
+      Array.from(document.querySelectorAll('[data-do="monitor"]')).every(
+        (b) => !/停止真机监测/.test(b.textContent),
+      ),
+    );
+    await page.click('[data-do="view-0"]');
+
+    // Disconnect ends the session (new config takes effect after 60 s idle or reboot).
+    await page.click('#connectBtn');
+    await waitFor(page, () => document.querySelector('#connStatus')?.textContent.includes('未连接'));
+    await waitFor(page, () => /已断开无线配置会话/.test(document.querySelector('#toast')?.textContent || ''));
+    assert.match(await page.innerText('#toast'), /60 秒无新命令/);
+    assert.equal(await page.evaluate(() => document.querySelector('#wiredNotice').hidden), true);
+    assert.equal(commands.some((c) => [5, 6, 7].includes(c)), false);
+
+    // Reconnect: the keyboard configuration was really stored and survives the session.
+    await page.click('#connectBtn');
+    await waitFor(page, () => document.querySelector('#connStatus')?.textContent.includes('已连接'));
+    await waitFor(page, () =>
+      document.querySelector('#toast')?.textContent.includes('已连接并读取设备当前配置'),
+    );
+    await waitFor(page, () => /与设备一致/.test(document.querySelector('#dock')?.textContent || ''));
+    await page.click('#connectBtn');
+    await waitFor(page, () => document.querySelector('#connStatus')?.textContent.includes('未连接'));
+
+    // Unresponsive keyboard (not activated / out of range): the web timeout stays
+    // above 3 s and the persistent notice repeats the activation combo and 60 s exit.
+    await page.evaluate(() => {
+      globalThis.__dropWireless = true;
+    });
+    const startedAt = Date.now();
+    await page.click('#connectBtn');
+    await waitFor(
+      page,
+      () => /无线配置响应超时/.test(document.querySelector('#toast')?.textContent || ''),
+      9000,
+    );
+    const elapsed = Date.now() - startedAt;
+    assert.ok(elapsed >= 3000, 'wireless signalling timeout must exceed 3 s (got ' + elapsed + ' ms)');
+    const timeoutToast = await page.innerText('#toast');
+    assert.match(timeoutToast, /NORMAL/);
+    assert.match(timeoutToast, /左\+右\+上 3 秒/);
+    assert.match(timeoutToast, /60 秒/);
+    await waitFor(
+      page,
+      () =>
+        !document.querySelector('#wiredNotice')?.hidden &&
+        /无线配置响应超时/.test(document.querySelector('#wiredNotice').textContent || ''),
+    );
+    const timeoutNotice = await page.innerText('#wiredNotice');
+    assert.match(timeoutNotice, /NORMAL/);
+    assert.match(timeoutNotice, /左\+右\+上 3 秒/);
+    assert.match(timeoutNotice, /60 秒/);
+    assert.match(await page.innerText('#connStatus'), /未连接/);
+    assert.match(await page.innerText('#connectBtn'), /连接设备/);
+
+    assert.deepEqual(requests, [standalone]);
+    assert.deepEqual(errors, []);
+    console.log(
+      'v3 wireless Chromium: CAFE:5287 read/write/read-back/monitor/telemetry, blocked 05/06/07 and >3 s timeout guidance passed',
+    );
+  } finally {
+    device.stdin.end();
+    device.kill();
     await page.close();
   }
 }
