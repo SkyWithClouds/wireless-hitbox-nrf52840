@@ -121,7 +121,7 @@ static void test_device_and_config_descriptors(void)
     assert(wired_device_desc[17] == 1);
 
     assert(wired_config_desc_len == 66);
-    assert(u16(wired_config_desc) == 66);
+    assert(u16(wired_config_desc + 2) == 66);
     assert(wired_config_desc[1] == 0x02);
     assert(wired_config_desc[4] == 2); // two interfaces
 
