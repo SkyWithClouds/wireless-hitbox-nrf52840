@@ -1,0 +1,50 @@
+# v3 离线配置器集成说明
+
+本目录是正式离线配置器（默认入口）的源码与转换产物。分支基线为 `beb5211`，工作分支 `work/ui-v3`。
+
+## 文件与生成方式
+
+- `tables.mjs`：与 v1 兼容层共享的输入模式、固定输出表、默认逻辑动作表和仅预览模式表。
+- `compat.mjs`：`hitbox-profile/v1` 与 v3 编辑布局的双向兼容层，以及 v1 固定输出表到逻辑 action 的转换、阻塞原因和 schema/保留引脚校验。
+- `transport.mjs`：未修改 `web/webhid.mjs` 的 `V3Device` 串行适配层，包含真实读写、监控启停与遥测接入点。
+- `overrides.js`、`prototype_convert.mjs`：从只读原型 `.review-input/Hitbox-PLAN.html` 脚本化提取样式、页面和交互，并套用产品化补丁，生成 `ui.mjs`、`v3.css`、`index.html`。生成物已提交，打包和 CI 不依赖 `.review-input`。重新生成时在仓库根目录执行 `node web/v3/prototype_convert.mjs`。
+- `ui.mjs`、`v3.css`、`index.html`：由上述脚本生成，直接复用原型的界面、布局编辑、按键映射、模拟测试和硬件设置交互。
+
+## 打包与兼容入口
+
+`tools/package_web.mjs` 输出两个单文件离线页（均无外部样式/脚本、带同一 CSP）：
+
+1. `hitbox-configurator-offline.html`：默认 v3 配置器，内联产物并内嵌旧版兼容工具。
+2. `hitbox-advanced-configurator-offline.html`：原版高级配置器（硬件引脚、射频、擦除/UF2 等工具）的独立兼容副本。
+
+v3 菜单的“打开高级配置器（兼容）”通过内嵌的旧版 HTML 创建 blob 新窗口；若内嵌数据缺失则回退打开同目录的独立兼容文件。旧版配置器的本地存储键与 v3 分离；`web/webhid.mjs` 保持原样，由固件侧另行演进。
+
+## 真实设备与 v1 语义
+
+- 顶部连接按钮使用真实 WebHID。连接后只读刷新设备信息；设备已配置时自动读取并回读解码，作为“生效/已确认”快照，不改写编辑稿；未配置时清空生效快照。
+- 本地编辑稿、本地保存版本和上次设备确认/当前设备生效版本在底栏与核对对话框中分开显示。
+- v1 设备仅保存物理键到固定逻辑 action 的映射。XInput / Generic HID 的固定输出表内可表示的改键会转换为对应逻辑 action；界面明确说明不会更改接收器 USB 输出模式。其它模式绑定由逻辑 action 推导并标明预览。
+- 无法表示的内容不会被静默丢弃：PS3/PS4/PS5/Switch/键盘、键鼠混合、摇杆方向、赛事锁、启动输入模式、单键键盘映射、弯豆键、外壳偏移、缺失 GPIO、禁用槽位不足、逻辑动作冲突等都会作为阻塞原因显示，并阻止写入、导出 JSON 与离线 UF2。
+- 天刃星 Pro 缺接线（无 GPIO 且含弯豆键）按机械参考布局仅预览，禁止写入或导出固件。
+- 写入使用固件 WebHID 的整页写入、逐字节回读与 CRC/代数核对；回读后会再次解码并执行 schema 与 `PSELRESET`/保留引脚/冲突校验。只有校验通过才更新“已生效”，失败回滚本地并尝试回读真实配置。配对、射频与保留引脚（含 `P0.13` 电源使能、`P0.18` 复位、`PSELRESET` 报告位与 LF 晶振占用）由现有校验保护。
+- 离线 UF2 复用内置 Universal TX BIN，生成应用区 + 配置 Slot A；离线缺少真实设备的 `PSELRESET` 掩码，写入设备时按设备报告的掩码最终校验。20cm 旧外部晶振配置仍保留确认提示。
+
+## 遥测接入点
+
+旧 0x01..0x07 WebHID 接口只提供 `GET_INFO` 的电池百分比。界面不会据此虚构电压、曲线、有效性或样本年龄，只显示百分比并在缺少 mV 时显示 `—` 和说明文字。
+
+新遥测可任选以下方式接入，返回值会经 `normalizeTelemetry` 归一：
+
+- `registerTelemetryProvider(async ({ device, hid, info }) => ({ ... }))`；
+- 或在页面注入 `globalThis.__hitboxTelemetryProvider`；
+- 或由后续固件侧在 `HitboxHID` 上增加 `readTelemetry()` 方法，适配层会动态发现。
+
+可提供字段：`version`、`available`、`source`、`valid`、`percent`、`millivolts`/`mv`/`raw_mv`、`calibratedMillivolts`/`calibrated_mv`、`sampleAgeSec`/`sample_age_sec`、`sampleSeq`/`sample_seq`、`powered`/`power`、`error`。旧接口回退为 `version: 0, source: 'legacy_percent'`，mV 与样本年龄保持 `null`。
+
+## 局限
+
+- v1 固件只理解逻辑 action；主机模式、键盘模式、键鼠混合、摇杆方向、赛事锁、启动输入模式及单键键盘映射仅能做本地预览，不能写入或进入离线 UF2。
+- 天刃星 Pro 未接线前只能预览；分配真实 GPIO 并核对保留引脚/物理布局前不会放行写入。
+- 离线 UF2 无法包含当前设备的 `PSELRESET` 掩码，最终引脚校验以 WebHID 连接设备后写入时为准。
+- 旧 WebHID 仅返回电池百分比，电压曲线等待新版遥测接入后才会出现真实数据。
+- 兼容高级配置器以独立旧版状态运行，不共享 v3 的布局草稿；两者的 WebHID 操作不会同时进行。

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { checkUniversalBin, inspectUF2 } from '../web/uf2_pack.mjs';
+import { decodeProfile } from '../web/schema.mjs';
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, offline: true });
@@ -18,7 +19,7 @@ try {
     if (msg.type() === 'error') console.error(msg.text());
   });
   const file = join(await mkdtemp(join(tmpdir(), 'hitbox-')), '离线 配置器.html');
-  await copyFile('dist/web-configurator/hitbox-configurator-offline.html', file);
+  await copyFile('dist/web-configurator/hitbox-advanced-configurator-offline.html', file);
   const standalone = pathToFileURL(file).href;
   const requests = [];
   page.on('request', (request) => {
@@ -139,6 +140,7 @@ try {
   assert.deepEqual(requests, [standalone]);
   assert.deepEqual(errors, []);
   console.log('Offline Chromium: 19/17 keys, conflict, mobile and bundled UF2 export passed');
+  await exerciseV3(browser);
 } finally {
   await browser.close();
 }
@@ -216,5 +218,261 @@ async function exerciseDevice(page) {
   } finally {
     device.stdin.end();
     device.kill();
+  }
+}
+
+// v3 is the default offline entry. Exercise previews, v1 logical-action
+// conversion, offline UF2/JSON export, and real WebHID write/read/monitor
+// against the host build of the firmware.
+async function exerciseV3(browser) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, offline: true });
+  const errors = [];
+  page.on('pageerror', (e) => {
+    errors.push(e);
+    console.error(e);
+  });
+  page.on('dialog', (dialog) => dialog.accept());
+  const file = join(await mkdtemp(join(tmpdir(), 'hitbox-v3-')), '离线 v3 配置器.html');
+  await copyFile('dist/web-configurator/hitbox-configurator-offline.html', file);
+  const standalone = pathToFileURL(file).href;
+  const requests = [];
+  page.on('request', (request) => {
+    if (!request.url().startsWith('blob:')) requests.push(request.url());
+  });
+  await page.goto(standalone);
+  page.setDefaultTimeout(5000);
+  await page.waitForSelector('.key');
+  assert.equal(await page.locator('script[src],link[rel=stylesheet]').count(), 0);
+  assert.equal(await page.locator('.key').count(), 19);
+  assert.equal(await page.locator('#connection').count(), 0);
+  assert.match(await page.innerText('#connStatus'), /设备未连接/);
+  assert.ok(await page.evaluate(() => (globalThis.__hitboxAdvancedHtmlB64 || '').length > 1000));
+  assert.equal(await page.evaluate(() => document.querySelectorAll('script[src],link[rel=stylesheet]').length), 0);
+
+  // Official ProMicro preset + return to 20cm.
+  await page.selectOption('#layout', '2');
+  await page.waitForSelector('#modal[open]');
+  await page.click('#modal [data-do=ok]');
+  await page.waitForFunction(() => document.querySelectorAll('.key').length === 17);
+  await page.selectOption('#layout', '0');
+  await page.waitForSelector('#modal[open]');
+  await page.click('#modal [data-do=ok]');
+  await page.waitForFunction(() => document.querySelectorAll('.key').length === 19);
+
+  // Host/keyboard modes are preview-only and cannot write a v1 device.
+  await page.selectOption('#mode', 'ps4');
+  assert.match(await page.innerText('.preview'), /仅预览/);
+  assert.equal(await page.isDisabled('#apply'), true);
+  assert.match(await page.innerText('#dock'), /仅预览/);
+  await page.selectOption('#mode', 'km');
+  assert.match(await page.innerText('#dock'), /仅预览/);
+  await page.selectOption('#mode', 'x');
+
+  // Rebind LP (U11) to B in XInput: swaps with MP (U10) and must become A2/A1.
+  await page.locator('.key[data-id="U11"]').click();
+  await page.selectOption('#binding', 'B');
+  await page.waitForSelector('#modal[open]');
+  assert.match(await page.innerText('#modal'), /交换两个按键的输出/);
+  await page.click('#modal [data-do=ok]');
+  await page.waitForFunction(() => !document.querySelector('#modal').open);
+  assert.equal(await page.inputValue('#binding'), 'B');
+  await page.click('#dock [data-do=save]');
+  await page.waitForSelector('#modal[open]');
+  await page.click('#modal [data-do=replace]');
+  await page.waitForFunction(() => !document.querySelector('#modal').open);
+  assert.match(await page.innerText('#dock'), /本地已保存/);
+
+  const app = await readFile('dist/v2_tx_nrf52840_universal/v2_tx_nrf52840_universal.bin');
+  const blocks = Math.ceil(app.length / 256);
+  const [uf2Download] = await Promise.all([
+    page.waitForEvent('download'),
+    (async () => {
+      await page.click('#menu summary');
+      await page.click('[data-do="uf2"]');
+    })(),
+  ]);
+  const uf2 = await readFile(await uf2Download.path());
+  const rows = inspectUF2(uf2);
+  assert.equal(rows.length, blocks + 32);
+  const slotPage = Buffer.concat(
+    rows.slice(blocks, blocks + 16).map((row, i) => {
+      assert.equal(row.address, 0xe9000 + i * 256);
+      const offset = (blocks + i) * 512;
+      return uf2.subarray(offset + 32, offset + 288);
+    }),
+  );
+  const layoutLen = slotPage.readUInt16LE(12);
+  const payload = slotPage.subarray(32, 32 + 256 + layoutLen);
+  const converted = decodeProfile(payload);
+  const official20 = JSON.parse(await readFile('profiles/20cm_nrf.json', 'utf8'));
+  const original = Object.fromEntries(official20.keys.map((k) => [k.id, k]));
+  const convertedById = Object.fromEntries(converted.keys.map((k) => [k.id, k]));
+  assert.equal(converted.keys.length, 19);
+  assert.equal(convertedById.U11.action, 'A2');
+  assert.equal(convertedById.U10.action, 'A1');
+  for (const key of official20.keys) {
+    if (key.id === 'U11' || key.id === 'U10') continue;
+    assert.equal(convertedById[key.id].action, key.action);
+  }
+  for (const key of converted.keys) assert.equal(key.gpio, original[key.id].gpio);
+
+  const [jsonDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    (async () => {
+      await page.click('#menu summary');
+      await page.click('[data-do="backup"]');
+    })(),
+  ]);
+  const exported = JSON.parse(await readFile(await jsonDownload.path(), 'utf8'));
+  assert.equal(exported.schema, 'hitbox-profile/v1');
+  assert.equal(exported.keys.find((k) => k.id === 'U11').action, 'A2');
+
+  // Importing official JSON back and saving locally restores default mapping.
+  await page.setInputFiles('#v3file', 'profiles/20cm_nrf.json');
+  await page.waitForFunction(() => document.querySelector('#binding')?.value === 'A');
+  await page.click('#dock [data-do=save]');
+  await page.waitForSelector('#modal[open]');
+  await page.click('#modal [data-do=replace]');
+  await page.waitForFunction(() => !document.querySelector('#modal').open);
+
+  // 天刃星 Pro has no GPIO wiring: preview only, blocked for UF2/apply.
+  await page.selectOption('#layout', '1');
+  await page.waitForSelector('#modal[open]');
+  await page.click('#modal [data-do=ok]');
+  await page.waitForFunction(() => document.querySelectorAll('.key').length === 22);
+  assert.match(await page.innerText('#dock'), /未分配 GPIO/);
+  assert.equal(await page.isDisabled('#apply'), true);
+  await page.click('#menu summary');
+  await page.click('[data-do="uf2"]');
+  await page.waitForSelector('#modal[open]');
+  assert.match(await page.innerText('#modal'), /无法生成离线 UF2/);
+  assert.match(await page.innerText('#modal'), /未分配 GPIO/);
+  await page.locator('#modal [data-do="cancel"]').first().click();
+  await page.waitForFunction(() => !document.querySelector('#modal').open);
+  await page.selectOption('#layout', '0');
+  await page.waitForSelector('#modal[open]');
+  await page.click('#modal [data-do=ok]');
+  await page.waitForFunction(() => document.querySelectorAll('.key').length === 19);
+
+  // Real WebHID transport against the C firmware host build.
+  const device = spawn('build/journal_test', ['--hid']);
+  const reports = device.stdout[Symbol.asyncIterator]();
+  let samples = 0;
+  try {
+    await page.exposeFunction('transferV3Hid', async (id, bytes) => {
+      assert.equal(id, 0);
+      assert.equal(bytes.length, 64);
+      device.stdin.write(Buffer.from(bytes));
+      const frame = (await reports.next()).value;
+      assert.equal(frame.length, 64);
+      if (bytes[0] === 4 && bytes[6] && ++samples >= 4) frame[10] &= ~(1 << 7);
+      return Array.from(frame);
+    });
+    await page.evaluate(() => {
+      const fake = Object.assign(new EventTarget(), {
+        productName: 'Simulated V3 Universal Hitbox TX',
+        async open() {
+          this.opened = true;
+        },
+        async close() {
+          this.opened = false;
+        },
+        async sendReport(id, report) {
+          const reply = Uint8Array.from(await window.transferV3Hid(id, Array.from(report)));
+          this.dispatchEvent(
+            Object.assign(new Event('inputreport'), {
+              reportId: 0,
+              data: new DataView(reply.buffer),
+            }),
+          );
+        },
+      });
+      Object.defineProperty(navigator, 'hid', {
+        value: {
+          requestDevice: async ({ filters }) => (filters[0].usagePage === 0xff00 ? [fake] : []),
+        },
+      });
+    });
+    await page.click('#connectBtn');
+    await page.waitForFunction(() => document.querySelector('#connStatus')?.textContent.includes('已连接'));
+    assert.match(await page.innerText('#connectBtn'), /断开连接/);
+
+    await page.locator('.key[data-id="U11"]').click();
+    await page.selectOption('#binding', 'B');
+    await page.waitForSelector('#modal[open]');
+    await page.click('#modal [data-do=ok]');
+    await page.waitForFunction(() => !document.querySelector('#modal').open);
+    assert.equal(await page.isDisabled('#apply'), false);
+    await page.click('#apply');
+    await page.waitForSelector('#modal[open]');
+    const applyText = await page.innerText('#modal');
+    assert.match(applyText, /不会更改接收器 USB 输出模式/);
+    assert.match(applyText, /A2/);
+    await page.click('#modal [data-do=commit]');
+    await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('逐字节回读与校验完成'));
+    await page.waitForFunction(() => !document.querySelector('#modal').open);
+    assert.match(await page.innerText('#dock'), /与设备一致/);
+    assert.equal(await page.isDisabled('#apply'), true);
+
+    // Explicit read-back into the editor.
+    await page.click('#menu summary');
+    await page.click('[data-do="readDevice"]');
+    await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('已读取设备配置到编辑稿'));
+    await page.locator('.key[data-id="U11"]').click();
+    assert.equal(await page.inputValue('#binding'), 'B');
+
+    // Legacy telemetry shows only the reported percentage, never fake mV.
+    await page.click('#system summary');
+    await page.waitForFunction(() => document.querySelector('#reading')?.textContent.includes('87%'));
+    const reading = await page.innerText('#reading');
+    assert.match(reading, /87%/);
+    assert.match(reading, /—/);
+    assert.match(await page.innerText('#system'), /旧 WebHID 接口|旧接口/);
+
+    // Real-device monitor in both test view and pin viewer.
+    await page.click('[data-do="view-1"]');
+    await page.waitForSelector('#realInfo');
+    await page.click('[data-do="monitor"]');
+    await page.waitForFunction(() => {
+      const e = document.querySelector('#realInfo');
+      return e && /真机/.test(e.textContent) && /F1/.test(e.textContent) && /FN1/.test(e.textContent);
+    });
+    await page.click('[data-do="monitor"]');
+    await page.waitForFunction(() =>
+      Array.from(document.querySelectorAll('[data-do="monitor"]')).every((b) => !/停止真机监测/.test(b.textContent)),
+    );
+    await page.click('[data-do="view-4"]');
+    await page.click('[data-do="view-3"]');
+    await page.waitForSelector('.pins button[data-pin="P0.07"]');
+    await page.click('[data-do="monitor"]');
+    await page.waitForSelector('.pins button[data-pin="P0.07"].on');
+    assert.match(await page.innerText('#realInfo'), /真机/);
+    await page.click('[data-do="monitor"]');
+    await page.waitForFunction(() =>
+      Array.from(document.querySelectorAll('[data-do="monitor"]')).every((b) => !/停止真机监测/.test(b.textContent)),
+    );
+
+    // Disabling a key is unrepresentable in the fixed Generic HID table:
+    // it must be blocked with an explicit message, never silently dropped.
+    await page.click('[data-do="view-0"]');
+    await page.selectOption('#mode', 'hid');
+    await page.locator('.key[data-id="U11"]').click();
+    await page.click('[data-do="disable"]');
+    await page.waitForFunction(() => /禁用逻辑槽位/.test(document.querySelector('#dock')?.textContent || ''));
+    assert.equal(await page.isDisabled('#apply'), true);
+    await page.click('#menu summary');
+    await page.click('[data-do="readDevice"]');
+    await page.waitForFunction(() => /与设备一致/.test(document.querySelector('#dock')?.textContent || ''));
+
+    await page.click('#connectBtn');
+    await page.waitForFunction(() => document.querySelector('#connStatus')?.textContent.includes('未连接'));
+    assert.match(await page.innerText('#connectBtn'), /连接设备/);
+    assert.deepEqual(requests, [standalone]);
+    assert.deepEqual(errors, []);
+    console.log('v3 Chromium: presets, preview guards, v1 action conversion, UF2/JSON and WebHID read/write/monitor passed');
+  } finally {
+    device.stdin.end();
+    device.kill();
+    await page.close();
   }
 }

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hitbox nRF · 控制器设置</title>
+<link rel="stylesheet" href="v3.css">
+</head><body>
+<header><div class="bar">
+ <div class="barleft flex">
+  <div class="brand"><svg viewBox="0 0 36 28" fill="currentColor" aria-hidden="true"><path d="M4 9h8V1h8v8h8v8h-8v8h-8v-8H4Z"/><circle cx="30" cy="5" r="3"/><circle cx="30" cy="21" r="3"/></svg>HITBOX<span>nRF</span></div>
+  <details class="menu" id="menu"><summary>配置管理</summary><div class="items">
+    <button data-do="new">新加布局配置</button><button data-do="readDevice">从设备读取配置</button><button data-do="import">导入配置 JSON</button><button data-do="backup">导出配置 JSON</button><button data-do="uf2">生成离线 UF2</button><button data-do="restoreLayout">恢复原始布局</button><button data-do="advanced">打开高级配置器（兼容）</button><button id="reset" class="danger">清除本地数据</button>
+  </div></details>
+ </div>
+ <div class="barright"><span class="status" id="connStatus">设备未连接</span>
+  <button id="connectBtn" class="primary" type="button">连接设备</button>
+ </div>
+</div></header>
+<div class="wrap"><main id="page"></main>
+<footer class="row"><span>Hitbox nRF52840 · 离线配置器 v3 · 通过 WebHID 连接真实设备（v1 逻辑动作与固定接收器输出表）</span><span id="store"></span></footer></div>
+<div id="dock"></div>
+<dialog id="modal" aria-labelledby="dialogName"></dialog><div id="toast" role="status" hidden></div>
+<input id="v3file" type="file" accept=".json,application/json" hidden>
+
+<script type="module" src="ui.mjs"></script></body></html>

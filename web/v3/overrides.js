@@ -1,0 +1,487 @@
+// Source overrides consumed by prototype_convert.mjs. This file is not packaged
+// directly; the converter splices these definitions into the generated ui.mjs
+// so the approved prototype markup, CSS and interaction code stay authoritative.
+
+// @replace makeLayout
+function makeLayout(kind){
+ if(kind==='twenty'||kind==='micro'){
+  const src=kind==='twenty'?boardData:micro;
+  const l=v1ProfileToLayout(src);
+  l.kind=kind;l.name=stockBoards[kind].name;
+  l.board.keys=copy(stockBoards[kind].keys);
+  l.maps=defaultMaps(l.board.keys);
+  return l;
+ }
+ if(kind==='pro'){
+  const b=stockBoards.pro,keys=copy(b.keys).map(k=>({...k,layer:k.layer||'UNMAPPED'}));
+  return {name:b.name,kind,board:{keys,shell:{x:0,y:0,w:b.w,h:b.h,r:b.r},seq:0},send:{x:{},hid:{}},boot:{},maps:defaultMaps(keys),
+   hardware:copy(DEFAULT_HARDWARE),meta:{name:b.name,version:'2.0',mcu:'nrf52840_supermini',notes:'机械参考布局，GPIO 待核实，仅预览'},
+   profileLayout:{units:'mm',origin:'top-left',board:{width:b.w,height:b.h,corner_radius:b.r},cutouts:[]}};
+ }
+ const s=draft?.stock||{name:'自定义布局',w:200,h:100,r:3,keys:[],cuts:[],profileLayout:{units:'mm',origin:'top-left',board:{width:200,height:100,corner_radius:3}}};
+ const keys=copy(s.keys||[]);
+ return {name:s.name||draft?.name||'自定义布局',kind:'custom',board:{keys,shell:{x:0,y:0,w:s.w,h:s.h,r:s.r},seq:0},send:{x:{},hid:{}},boot:{},maps:defaultMaps(keys),
+  hardware:copy(s.hardware||DEFAULT_HARDWARE),meta:copy(s.meta||{name:s.name||'自定义布局',version:'1.0',mcu:'nrf52840_supermini'}),
+  profileLayout:copy(s.profileLayout||{units:'mm',origin:'top-left',board:{width:s.w,height:s.h,corner_radius:s.r},cutouts:s.cuts||[]}),stock:copy(s)};
+}
+
+// @replace reserved
+function reserved(){
+ const r={'P0.13':'电源保留','P0.18':'复位'},h=draft?.hardware||{};
+ if(h.lf_xtal){r['P0.00']='晶振';r['P0.01']='晶振';}
+ if(h.extvcc_en&&h.extvcc_en!=='P0.13')r[h.extvcc_en]='电源';
+ if(h.oled?.sda)r[h.oled.sda]='SDA';
+ if(h.oled?.scl)r[h.oled.scl]='SCL';
+ if(h.rgb?.pin)r[h.rgb.pin]='RGB';
+ if(h.battery?.mode==='external_ain'&&h.battery.pin)r[h.battery.pin]='电池';
+ if(h.selector?.lock_pin)r[h.selector.lock_pin]='锁定';
+ if(h.selector?.special_pin)r[h.selector.special_pin]='特殊层';
+ if(h.selector?.mode==='analog'&&h.selector.mode_ain_pin)r[h.selector.mode_ain_pin]='档位';
+ for(let i=0;i<48;i++)if(pselResetMask&(1n<<BigInt(i))){const p=gpioName(i);r[p]=r[p]?r[p]+' / RESET':'RESET';}
+ return r;
+}
+
+// @replace checkBoard
+function checkBoard(){
+ const s=board.shell,result=[],used=new Map(),keys=board.keys,res=reserved();
+ const add=(text,...items)=>result.push({text,ids:items.map(k=>k.id)});
+ for(const k of keys){
+  const parts=footprint(k);
+  if(parts.some(p=>p.x-(p.d||p.w)/2<s.x||p.y-(p.d||p.h)/2<s.y||p.x+(p.d||p.w)/2>s.x+s.w||p.y+(p.d||p.h)/2>s.y+s.h))add(k.label+' 超出板框',k);
+  for(const c of stockCuts()){
+   if(parts.some(p=>overlaps(p,{...c,x:c.x+c.w/2,y:c.y+c.h/2})))add(k.label+' 与 '+c.label+' 预留区相交',k);
+  }
+  if(!k.gpio)result.push({text:k.label+' 未分配 GPIO',ids:[k.id],missing:true});
+  else{
+   if(res[k.gpio])add(k.label+' 使用保留引脚 '+k.gpio+'（'+res[k.gpio]+'）',k);
+   if(used.has(k.gpio))add(used.get(k.gpio).label+' 和 '+k.label+' 共用 '+k.gpio,k,used.get(k.gpio));
+   else used.set(k.gpio,k);
+  }
+  for(const b of keys){
+   if(b===k)break;
+   if(parts.some(p=>footprint(b).some(q=>overlaps(p,q))))add(k.label+' 与 '+b.label+' 重叠',k,b);
+  }
+ }
+ return result;
+}
+
+// @replace pinViewer
+function pinViewer(){
+ const real=realMonitor.active;
+ return `<div class="block columns"><div class="line">${btn('monitor',real?'停止真机监测':'真机监测','small','',!device.connected)}${btn('sample','离线模拟低电平','small','',!board.keys.some(k=>k.gpio))}${btn('release','清除离线模拟','small')}<span class="sub">${real?'真机监测中 · 绿色表示设备当前低电平':'离线模拟仅用于预览；连接设备后可读取真实电平。'}</span></div><div class="pins">${gpio.map(p=>{
+  const keys=board.keys.filter(k=>k.gpio===p);
+  const label=reserved()[p]||keys.map(t=>t.label).join('/')||'—';
+  let low=keys.some(k=>held.has(k.id));
+  if(real&&realMonitor.report){
+   const bit=Number(p.slice(3));
+   low=(p.startsWith('P0.')?((realMonitor.report.p0>>>bit)&1):((realMonitor.report.p1>>>bit)&1))===0;
+  }
+  const action=keys.length?'fix-'+keys[0].id:'none';
+  return `<button data-do="${action}" data-pin="${p}" class="${low?'on':''}" ${!keys.length?'disabled':''}>${p}<small>${html(label)}</small></button>`;
+ }).join('')}</div><div id="realInfo" class="sub">${realMonitorText()}</div></div>`;
+}
+
+// @replace testBar
+function testBar(){
+ const real=realMonitor.active;
+ return `<div class="testbar"><div class="row"><label class="switch"><input id="latch" type="checkbox" ${latch?'checked':''}>保持按下</label>
+ <small>${latch?'再点一次松开':'按住测试，松手释放'}</small>${btn('release','全部松开','small')}${btn('monitor',real?'停止真机监测':'真机监测','small','',!device.connected)}</div>
+ <div class="scope ${fromDevice().length?'warn':'good'}">${fromDevice().length?'测试编辑稿 · 与设备已确认配置不同':'测试编辑稿 · 与设备已确认配置一致或尚未读取'}</div>
+ <div id="realInfo" class="sub">${realMonitorText()}</div><div id="feedback" aria-live="polite">${testFeedback()}</div></div>`;
+}
+
+// @replace testFeedback
+function testFeedback(){
+ const {raw,out,neutral}=resolved(),last=log[0];
+ if(!raw.length)return last?'已松开　上次输出　'+last[1]:'离线模拟：按图点击，不检测硬件；真机输入请用「真机监测」';
+ const pressed=raw.map(s=>s.replace(/^[↑↓←→] /,'')).join(' + ');
+ return '实体键　'+pressed+'\n输出　　'+([...(neutral?['相反方向回中']:[]),...out].join(' + ')||'禁用或锁定');
+}
+
+// @replace blockers
+function blockers(){
+ const ls=configIssues();
+ if(!device.connected)ls.push('未连接设备');
+ return ls;
+}
+
+// @replace inspect
+function inspect(){
+ const diff=fromDevice(),changesHere=fromLocal(),blocks=configIssues();
+ const rows=applied?.layout?applied.layout.board.keys.map(k=>{
+  const out=effective(applied,k);
+  return [labelOf(k),k.gpio||'未分配',axes[out]||pretty(out)];
+ }):[];
+ const target=device.connected?('设备 · '+html(deviceDisplayName())+' · 固件 '+html(firmwareVersion())):'设备未连接';
+ const appliedBlock=applied?.profile?`<p class="sub">${html(profileSummary(applied.profile))} · 固件代数 ${applied.generation} · ${applied.source==='write'?'写入并回读确认':'设备读取'}于 ${formatTime(applied.readAt)}</p>
+ <details><summary>查看已确认的按键与输出 ▾</summary><div class="diff"><table><thead><tr><th>实体键</th><th>引脚</th><th>输出</th></tr></thead><tbody>${rows.map(r=>'<tr>'+r.map(x=>'<td>'+html(x)+'</td>').join('')+'</tr>').join('')}</tbody></table></div></details>`:'<p class="sub">尚未读取设备配置。</p>';
+ dialog('核对配置',`<h3>${target}</h3>
+ ${appliedBlock}
+ <hr><h3>编辑稿与设备已确认配置的差异</h3>${applied?(table(diff)||note('完全一致。','good')):note('尚未读取设备配置；写入前会列出完整目标配置。','warn')}
+ ${blocks.length?note(blocks.join(' · '),'warn'):''}
+ <hr><h3>编辑稿与本地保存版本的差异</h3>${table(changesHere)||note('完全一致。','good')}`,
+ (changesHere.length?btn('revert','撤销未保存修改','danger'):'')+btn('cancel','关闭'),a=>{
+  if(a==='revert')confirmBox('恢复本地保存版本','这将撤销当前布局和通用设置尚未保存的改动。不会写入设备。','恢复',()=>{
+   keyId='';assignDraft(copy(current()));Object.assign(state,state.saved);undo=[];redo=[];clearTest();sync();changeView(0);
+  });
+ });
+}
+
+// @replace apply
+function apply(){
+ if(!device.connected){toast('请先连接设备，或使用「生成离线 UF2」');inspect();return;}
+ const blocks=blockers();
+ if(blocks.length)return inspect();
+ const diff=fromDevice();
+ if(applied&&!diff.length)return inspect();
+ const conv=convertDraftToProfile(draft,state,pselResetMask);
+ if(!conv.canWrite)return inspect();
+ const changed=dirty(),choose=layoutChanged(),diffs=diff,localDiff=fromLocal();
+ let copyName=draft.name.slice(0,16)+' 副本',n=2;
+ while(library.some(p=>p.name===copyName))copyName=draft.name.slice(0,16)+' 副本 '+n++;
+ const saveAs=choose?`<div id="copyFields" hidden>${field('副本名称','<input id="copyName" aria-label="副本名称" value="'+html(copyName)+'" maxlength="24">')}<small id="badName" class="error" hidden>名称为空或已存在。</small></div>`:'';
+ const actionRows=conv.actionMap.map(e=>`<tr><td>${html(labelOf(byId(board.keys,e.id)||{}))} · ${html(e.id)}</td><td>${html(e.output)}</td><td>${html(e.action||'—')}${e.action&&e.action!==e.previous?' <small>原 '+html(e.previous)+'</small>':''}</td></tr>`).join('');
+ const desc=`<p>目标　设备 · ${html(deviceDisplayName())} · 固件 ${html(firmwareVersion())} · 代数 ${generationOf()}</p>
+ <h3>布局「${html(draft.name)}」 · ${modes[state.mode]} · v1 逻辑动作</h3>
+ ${note('v1 本体只保存物理键到逻辑动作的映射，接收器按固定输出表转换为 USB 输出；本次不会更改接收器 USB 输出模式。其它模式绑定不会写入设备，应用后将由逻辑动作重新推导预览。','warn')}
+ <details open><summary>逻辑动作转换（${conv.actionMap.length} 键） ▾</summary><div class="diff"><table><thead><tr><th>实体键</th><th>目标输出</th><th>写入逻辑动作</th></tr></thead><tbody>${actionRows}</tbody></table></div></details>
+ ${table(diffs)||note('与设备当前已确认配置一致。','good')}
+ ${saveAs}${changed&&!same(localDiff,diffs)?'<details><summary>同时保存的本地改动 ▾</summary>'+table(localDiff)+'</details>':''}
+ ${note((choose?'覆盖本地会更新原布局。另存副本会保留原布局。':changed?'确认后同时保存本地设置。':'')+'写入后固件会逐字节回读并核对，校验失败不会标记为已生效。')}`;
+ dialog(changed?'保存并应用到设备':'应用到设备',desc,cancel()+(choose?'<button id="asCopy" data-do="asCopy">另存副本并应用…</button>':'')+btn('commit',choose?'覆盖本地并写入设备':changed?'确认保存并写入':'确认写入','primary'),a=>{
+  if(a==='asCopy'){
+   const asCopy=$('#copyFields').hidden;$('#copyFields').hidden=!asCopy;
+   $('#asCopy').textContent=asCopy?'返回':'另存副本并应用…';
+   $('#modal [data-do="commit"]').textContent=asCopy?'保存副本并写入设备':(choose?'覆盖本地并写入设备':changed?'确认保存并写入':'确认写入');
+   if(asCopy)$('#copyName').select();
+   return;
+  }
+  if(a!=='commit')return;
+  const name=choose&&!$('#copyFields').hidden?$('#copyName').value.trim():null;
+  if(name!==null&&(!name||library.some(l=>l.name===name))){$('#badName').hidden=false;return;}
+  commitApply(name,changed);
+ });
+}
+async function commitApply(name,changed){
+ if(deviceBusy)return;
+ const prevIdx=idx,prevName=draft.name,prevSaved=copy(state.saved),prevUndo=undo.slice(),prevRedo=redo.slice();
+ deviceBusy=true;setModalBusy(true);
+ try{
+  if(name!==null){draft.name=name;idx=library.length;undo=[];redo=[];}
+  const conv=convertDraftToProfile(draft,state,pselResetMask);
+  if(!conv.canWrite)throw Error(conv.issues[0]||'配置无法转换为 v1 逻辑动作');
+  await device.writeConfig(conv.payload);
+  const readback=await device.readConfig();
+  deviceInfo=device.info;updatePselMask(deviceInfo);
+  const profile=decodeProfile(readback);
+  const validation=validateProfile(profile,pselResetMask);
+  if(validation.length)throw Error('回读配置校验失败：'+validation.map(e=>e.path+' '+e.message).join('; '));
+  setApplied(profile,generationOf(deviceInfo),'write');
+  const canonical=copy(applied.layout);
+  canonical.name=profile.meta.name;
+  assignDraft(canonical);
+  if(!byId(board.keys,keyId))keyId=(board.keys.find(k=>k.action==='A1')||board.keys[0]).id;
+  await refreshTelemetry();
+  saveLocal();
+  close();clearTest();render();
+  toast('写入、逐字节回读与校验完成 · 固件代数 '+applied.generation);
+ }catch(error){
+  idx=prevIdx;draft.name=prevName;state.saved=prevSaved;undo=prevUndo;redo=prevRedo;
+  try{
+   if(device.connected){const rb=await device.readConfig();deviceInfo=device.info;updatePselMask(deviceInfo);const p=decodeProfile(rb);setApplied(p,generationOf(deviceInfo),'recover-read');}
+  }catch{}
+  toast('写入失败：'+(error.message||String(error)));
+ }finally{
+  deviceBusy=false;setModalBusy(false);
+  if($('#modal').open)close();
+  render();
+ }
+}
+
+// @replace dock
+function dock(){
+ const blocks=blockers(),count=applied?.layout?fromDevice().length:null,unsaved=dirty();
+ const live=applied?.profile?`${html(applied.profile.meta.name)} · 代数 ${applied.generation||0} · ${applied.source==='write'?'写入回读确认':'设备读取'}`:(device.connected?'设备尚未配置或尚未读取':'尚无设备确认记录');
+ const status=unsaved?'本地未保存':noStore?'仅本次有效':'本地已保存';
+ const summary=!device.connected?(applied?'上次设备确认':'未连接设备'):!applied?'待写入设备配置':count?'有 '+count+' 项待应用':'与设备一致';
+ const problem=configIssues().join(' · ')+(device.connected?'':' · 未连接设备');
+ const canApply=!blocks.length&&device.connected&&(count===null||count>0||!applied);
+ const action=configIssues().length?(isPreview()?'仅预览':'无法应用'):!device.connected?'连接设备后应用':!applied?'写入设备配置':count?(unsaved?'保存并应用':'应用到设备'):'已应用';
+ return `<div class="dockIn"><div class="state" role="status">
+ <div><span class="lamp ${device.connected?'':'dim'}"></span>${device.connected?'设备已连接':'上次设备确认'}　<b>${live}</b></div>
+ <div class="sub"><span class="${unsaved?'warn':''}">${status}</span>　·　<span class="${count?'warn':'good'}">${summary}</span>${problem?'　<span class="warn">'+html(problem)+'</span>':''}</div></div>
+ <div class="dockActions">${btn('inspect',count?'查看差异':'核对配置','link small')+btn('save','保存到本地','','save',!unsaved)}
+ <button class="primary" id="apply" data-do="apply" ${canApply?'':'disabled'}>${canApply?ico('check'):''}${action}</button></div></div>`;
+}
+
+// @replace backup
+function backup(){
+ const conv=convertDraftToProfile(draft,state,pselResetMask),issues=configIssues(conv);
+ if(issues.length)return showIssuesDialog('无法导出 hitbox-profile/v1',issues);
+ saveBlob(new Blob([JSON.stringify(conv.profile,null,2)],{type:'application/json'}),safeName(draft.name)+'.json');
+ toast('已导出 hitbox-profile/v1 JSON');
+}
+
+// @replace restoreLayout
+function restoreLayout(){
+ const fresh=makeLayout(draft.kind);
+ confirmBox('恢复原始布局','当前草稿将恢复为「'+(stockBoards[draft.kind]?.name||draft.name)+'」出厂参考值。保留配置名称，保存前可撤销。','恢复',()=>{
+  edit(d=>{d.board=fresh.board;board=d.board;d.maps=fresh.maps;d.send=fresh.send;d.boot=fresh.boot;d.hardware=fresh.hardware;d.meta=fresh.meta;d.profileLayout=fresh.profileLayout;keyId=board.keys[0]?.id||''});
+ });
+}
+
+// @replace energyInfo
+function energyInfo(){
+ if(!device.connected)return ['—','—','未连接设备','连接设备后读取设备报告的电池信息。'];
+ if(!telemetry||!telemetry.available)return ['—','—','暂无遥测','设备未提供有效电池样本。'+(telemetry?.error?'（'+telemetry.error+'）':'')];
+ const mv=telemetry.millivolts??telemetry.calibratedMillivolts;
+ const voltage=mv!==null?(mv/1000).toFixed(3)+' V':'—';
+ let pct='—';
+ if(telemetry.percent!==null&&state.unit!=='volt')pct=telemetry.version===0?telemetry.percent+'%':'约 '+telemetry.percent+'%';
+ const age=telemetry.sampleAgeSec!==null?telemetry.sampleAgeSec+' 秒前':telemetry.version===0?'旧接口仅百分比':'样本年龄未知';
+ const source=telemetry.source==='legacy_percent'?'设备报告百分比（旧 WebHID 接口无 mV/样本年龄）':telemetry.source==='battery'||telemetry.source==='cell'?'电池采样':telemetry.source==='vddh_rail'||telemetry.source==='rail'?'供电轨电压（非电芯电压）':String(telemetry.source||'未知来源');
+ const explain=telemetry.version===0?'旧接口只提供百分比，不能从百分比反推电压。新版遥测接入点已预留，可提供原始/校准 mV、来源、有效性与样本年龄。':(telemetry.source==='vddh_rail'||telemetry.source==='rail'?'测得的是供电轨电压，不可当作电芯电压估算电量。':'电量仅根据电压曲线估算，负载和充电会影响结果。');
+ return [pct,voltage,age+' · '+source,explain];
+}
+
+// @replace renderEnergy
+function renderEnergy(){
+ const el=$('#reading');if(!el)return;
+ const [pct,v,age,explain]=energyInfo();
+ el.innerHTML=`<div class="spread"><div><small>检测电压</small><div class="stat">${html(v)}</div></div><div><small>预测电量</small><div class="stat">${html(pct)}</div></div></div><p class="sub hint">${html(age)}</p><div class="hint">${note(html(explain))}</div>`;
+ const curve=$('#curve');if(!curve)return;
+ const mv=telemetry?.millivolts??telemetry?.calibratedMillivolts??null;
+ const showCurve=device.connected&&telemetry?.available&&mv!==null&&state.unit!=='volt';
+ if(!showCurve){curve.innerHTML='<g font-size="10" fill="#69748a"><text x="12" y="80">新版遥测提供有效 mV 后显示估算曲线</text></g>';return;}
+ const values=state.unit==='custom'?state.curve:curveV;
+ const base=telemetry.calibratedMillivolts??mv;
+ const pctValue=curvePercent(base);
+ const x=v=>28+Math.max(0,Math.min(1,(v-3100)/1250))*282,y=p=>126-p*1.04;
+ const pts=values.map((val,i)=>[x(val),y(curveP[i])]);
+ curve.innerHTML=`<g font-size="10" fill="#69748a">${[0,50,100].map(p=>`<path d="M28 ${y(p)}H313" stroke="#e4e7ee"/><text y="${y(p)+3}" x="3">${p}</text>`).join('')}
+ <text x="28" y="145">3.1 V</text><text x="277" y="145">4.35 V</text></g><polyline points="${pts.join(' ')}" fill="none" stroke="#d22f71" stroke-width="2.5"/>
+ ${pts.map(([a,b])=>`<circle r="3" cx="${a}" cy="${b}" fill="white" stroke="#d22f71" stroke-width="1.5"/>`).join('')}
+ <path d="M${x(base)} 126V${y(pctValue)}" stroke="#13976d" stroke-dasharray="3 3"/><circle r="5" fill="#13976d" cx="${x(base)}" cy="${y(pctValue)}"/>`;
+}
+
+// @replace energy
+function energy(){
+ return `<div class="panel block" style="margin-bottom:16px"><h2>连接偏好</h2>
+ <div class="grid hint">${field('接入 USB 时',select('route',[['auto','有数据优先有线，只有供电继续无线'],['charge','只充电，继续使用无线'],['manage','进入维护，暂停游戏']],state.route,'连接偏好'))}
+ ${field('无操作时进入深睡眠',select('sleep',[0,1,5,10,15,30,60].map(n=>[n,n?n+' 分钟':'不自动休眠']),state.sleep,'休眠时间'))}</div>
+ <div class="hint">${note('连接偏好仅作为本地预览保存，v1 本体不保存；休眠时间会写入配置页 deep_sleep_min。')}</div></div>
+ <div class="grid"><div class="panel block columns"><div class="spread"><h2>本体电池</h2><span class="chip">${device.connected?'设备遥测':'未连接'}</span></div><div id="reading"></div>
+ ${note('v1 WebHID 0x01 仅报告百分比，不提供 mV、有效位和样本年龄，页面不会虚构电压或曲线数据。','info')}
+ </div><div class="panel block columns"><h2>估算设置</h2>
+ ${field('显示方式',select('unit',[['default','默认 · 七点分段曲线'],['custom','自定义 · 标定电压'],['volt','仅显示检测电压']],state.unit,'显示方式'))}
+ <svg id="curve" viewBox="0 0 336 154" aria-label="电压与估算百分比"></svg>
+ <p class="sub">曲线与显示方式仅保存在本地，等待新版遥测提供有效 mV 后用于估算；旧接口或未连接时不绘制假数据。</p>
+ <div class="line">${btn('calibrate','编辑自定义曲线','light')+btn('defaultCurve','恢复默认','small')}</div>
+ </div></div>`;
+}
+
+// @replace command
+function command(a){
+ if(modal.open){if(a==='cancel')return close();return task?.(a)}
+ if(a.startsWith('view-'))return changeView(+a.at(-1));
+ if(a.startsWith('fix-')){keyId=a.slice(4);changeView(4);return}
+ if(a.startsWith('bind-'))return bind(a.slice(5));
+ if(a.startsWith('unbind-'))return edit(d=>delete d.boot[a.slice(7)]);
+ if(a.startsWith('try-'))return bootPreview(a.slice(4));
+ const defaultKey=()=>bind(defaults[modeOf(activeKey())][actions.indexOf(activeKey().action)]||'禁用');
+ const commands={setBoot,
+  new:()=>newDialog(),inspect,list:()=>{releaseAll();showList=!showList;render()},
+  wasd:()=>directionSet(['W','S','A','D']),arrows:()=>directionSet(dirs),save:()=>saveDialog(),apply,undo:()=>step(true),redo:()=>step(false),backup,restoreLayout,import:()=>$('#v3file').click(),uf2:generateUF2,advanced:openAdvanced,readDevice:readDeviceToDraft,monitor:toggleRealMonitor,
+  disable:()=>bind('禁用'),defaultKey,
+  release:()=>{releaseAll();if(view===3)render()},clearTest:()=>{clearTest();render()},
+  calibrate:customizeCurve,defaultCurve:()=>confirmBox('恢复默认曲线','自定义标定点将被清除。','恢复',()=>{edit(()=>{state.curve=curveV.slice();state.unit='default'})}),
+  shell:()=>keyClick('shell'),add:addKey,remove,
+  sample:()=>{const keys=board.keys.filter(k=>k.gpio);held.clear();if(keys.length)held.add(keys[++sampleIdx%keys.length].id);render()}
+ };
+ commands[a]?.();
+}
+
+// @append
+let device=new V3Device();
+let deviceInfo=null;
+let telemetry=null;
+let pselResetMask=0n;
+let deviceBusy=false;
+let realMonitor={active:false,report:null,error:null};
+
+function stockCuts(){return draft?.kind==='custom'?(draft.stock?.cuts||[]):(stockBoards[draft?.kind]?.cuts||[]);}
+function safeName(name){return String(name||'hitbox').replace(/[^\p{L}\p{N}-]+/gu,'_');}
+function usesOldClock(){const s=draft.board.shell;return Boolean(draft.hardware?.lf_xtal&&s.w===200&&s.h===100&&(board.keys.length===19||String(draft.name||'').toLowerCase().includes('20cm')));}
+function saveBlob(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);}
+function formatTime(ts){if(!ts)return '—';try{return new Date(ts).toLocaleString('zh-CN',{hour12:false})}catch{return String(ts)}}
+function deviceDisplayName(){return device.hid.device?.productName||'Hitbox 配置接口';}
+function firmwareVersion(){const i=deviceInfo||device.info;return i?[...i.slice(0,3)].join('.'):'—';}
+function generationOf(info=deviceInfo){if(!info)return 0;return new DataView(info.buffer,info.byteOffset,info.byteLength).getUint32(6,true);}
+function updatePselMask(info){if(!info||info.length<33){pselResetMask=0n;return;}let m=0n;for(let i=0;i<8;i++)m|=BigInt(info[25+i])<<(8n*BigInt(i));pselResetMask=m;}
+function configIssues(conv){
+ const c=conv||convertDraftToProfile(draft,state,pselResetMask),ls=[];
+ for(const issue of c.issues)if(!ls.includes(issue))ls.push(issue);
+ for(const err of checkBoard()){if(err.missing)continue;if(!ls.includes(err.text))ls.push(err.text);}
+ return ls;
+}
+function setApplied(profile,generation,source){
+ const layout=v1ProfileToLayout(profile);
+ applied={layout,options:{...settingsOf(),mode:state.mode,debounce:profile.hardware.defaults.debounce_ms,sleep:profile.hardware.defaults.deep_sleep_min,lock:false,mix:false,stick:'dpad',psSwap:false},profile:copy(profile),generation:Number(generation)||0,source:source||'read',readAt:Date.now()};
+ sync();
+}
+function renderConnectionUi(){
+ const el=$('#connStatus');if(el)el.textContent=device.connected?`已连接 · ${deviceDisplayName()} · 固件 ${firmwareVersion()}`:(applied?`未连接 · 上次设备确认 ${formatTime(applied.readAt)}`:'设备未连接');
+ const b=$('#connectBtn');if(b){b.textContent=device.connected?'断开连接':'连接设备';b.disabled=deviceBusy;}
+}
+function setModalBusy(on){$$('#modal button').forEach(b=>{b.disabled=on});}
+function showIssuesDialog(title,issues){
+ dialog(title,`<h3>当前配置不能写入或导出为 v1 设备格式</h3>`+note(issues.map(x=>html(x)).join('<br>'),'warn'),btn('cancel','关闭'),()=>{});
+}
+async function refreshTelemetry(){if(!device.connected){telemetry=null;return null;}telemetry=await device.readTelemetry();return telemetry;}
+function curvePercent(v){const values=state.unit==='custom'?state.curve:curveV;if(v<=values[0])return 0;for(let i=1;i<values.length;i++)if(v<=values[i])return Math.floor(curveP[i-1]+(v-values[i-1])*(curveP[i]-curveP[i-1])/(values[i]-values[i-1]));return 100;}
+async function toggleConnection(){
+ if(deviceBusy)return;
+ if(device.connected){
+  deviceBusy=true;renderConnectionUi();
+  try{await device.disconnect();}finally{deviceBusy=false;deviceInfo=null;telemetry=null;pselResetMask=0n;realMonitor.active=false;realMonitor.report=null;render();}
+  return;
+ }
+ deviceBusy=true;renderConnectionUi();
+ try{
+  const info=await device.connect();
+  if(!info){toast('已取消选择设备');return;}
+  deviceInfo=info;updatePselMask(info);
+  if(info[5]){
+   try{
+    const payload=await device.readConfig();deviceInfo=device.info;updatePselMask(deviceInfo);
+    const profile=decodeProfile(payload);
+    setApplied(profile,generationOf(deviceInfo),'read');
+    toast('已连接并读取设备当前配置（编辑稿保持不变）');
+   }catch(error){toast('已连接，但读取配置失败：'+(error.message||String(error)));}
+  }else{applied=null;sync();toast('已连接，设备尚未配置');}
+  await refreshTelemetry();
+ }catch(error){toast(error.message||String(error));deviceInfo=null;telemetry=null;}
+ finally{deviceBusy=false;render();}
+}
+async function readDeviceToDraft(){
+ if(deviceBusy)return;
+ if(!device.connected){toast('请先连接设备');return;}
+ deviceBusy=true;renderConnectionUi();
+ try{
+  const info=await device.refresh();deviceInfo=info;updatePselMask(info);
+  if(!info[5])throw Error('设备尚未配置');
+  const payload=await device.readConfig();deviceInfo=device.info;updatePselMask(deviceInfo);
+  const profile=decodeProfile(payload);
+  const validation=validateProfile(profile,pselResetMask);
+  if(validation.length)throw Error(validation.map(e=>e.path+' '+e.message).join('; '));
+  setApplied(profile,generationOf(deviceInfo),'read');
+  if(adoptLayout(v1ProfileToLayout(profile),'设备配置'))toast('已读取设备配置到编辑稿');
+ }catch(error){toast(error.message||String(error));}
+ finally{deviceBusy=false;render();}
+}
+function adoptLayout(layout,source,quiet=false){
+ if(!quiet&&layoutChanged()&&dirty()&&!confirm('当前修改尚未保存，确定用'+source+'替换编辑稿？'))return false;
+ assignDraft(copy(layout));
+ keyId=(board.keys.find(k=>k.action==='A1')||board.keys[0])?.id||'';
+ undo=[];redo=[];clearTest();searchTerm='';sync();render();
+ return true;
+}
+function generateUF2(){
+ const conv=convertDraftToProfile(draft,state,pselResetMask),issues=configIssues(conv);
+ if(issues.length)return showIssuesDialog('无法生成离线 UF2',issues);
+ if(usesOldClock()&&!confirm('此 20cm 配置使用外部晶振。已确认板上装有 32.768 kHz 晶振？'))return;
+ try{
+  const app=globalThis.__hitboxBin;
+  if(!app)throw Error('未找到内置 Universal TX BIN');
+  const bytes=completeUF2(app,conv.hw,conv.layoutBytes);
+  saveBlob(new Blob([bytes],{type:'application/octet-stream'}),safeName(draft.name)+'_configured.uf2');
+  toast('完整离线 UF2 已生成（应用区 + 配置 Slot A）');
+ }catch(error){toast(error.message||String(error));}
+}
+function openAdvanced(){
+ const b64=globalThis.__hitboxAdvancedHtmlB64;
+ if(!b64){window.open('hitbox-advanced-configurator-offline.html','_blank');return;}
+ try{
+  const bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));
+  const html=new TextDecoder().decode(bytes);
+  const url=URL.createObjectURL(new Blob([html],{type:'text/html'}));
+  const win=window.open(url,'_blank');
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+  if(!win)toast('浏览器阻止了新窗口，请允许弹出窗口后重试');
+ }catch(error){toast('无法打开高级配置器：'+(error.message||String(error)));}
+}
+async function importProfileFile(file){
+ try{
+  const parsed=JSON.parse(await file.text());
+  if(parsed?.schema!=='hitbox-profile/v1')throw Error('仅支持 hitbox-profile/v1 JSON');
+  const errors=validateProfile(parsed);
+  if(errors.length)throw Error(errors.map(e=>e.path+' '+e.message).join('; '));
+  if(adoptLayout(v1ProfileToLayout(parsed),'导入的配置'))toast('已导入 '+parsed.meta.name);
+ }catch(error){showIssuesDialog('导入失败',[error.message||String(error)]);}
+}
+function realMonitorText(){
+ if(!device.connected)return '连接设备后可开启真机输入监测（只读，使用设备当前已生效配置）。';
+ if(realMonitor.error)return '真机监测错误：'+html(realMonitor.error);
+ if(!realMonitor.active)return '真机监测未开启。';
+ if(!realMonitor.report)return '真机监测启动中…';
+ const r=realMonitor.report;
+ const pressed=actions.filter((_,i)=>r.keys&(1<<i));
+ const appliedKeys=applied?.layout?.board?.keys||[];
+ const physical=appliedKeys.filter(k=>{const idx=actions.indexOf(k.action);return idx>=0&&(r.keys&(1<<idx));}).map(k=>labelOf(k)+'('+k.id+')');
+ const p0=(r.p0>>>0).toString(16).padStart(8,'0'),p1=(r.p1>>>0).toString(16).padStart(4,'0');
+ return `真机 · 原始 P0 ${html(p0)} · P1 ${html(p1)} · 当前动作 ${html(pressed.join(' + ')||'无')}${physical.length?' · 设备键 '+html(physical.join(' / ')):''} · 选择器 ${html(['普通','特殊','锁定','未定'][r.selector]||String(r.selector))} · 电量 ${r.battery}%`;
+}
+function handleRealReport(report,error,stopped){
+ if(error){realMonitor.active=false;realMonitor.report=null;realMonitor.error=error.message||String(error);}
+ else if(stopped){realMonitor.active=false;realMonitor.report=null;realMonitor.error=null;}
+ else if(report){realMonitor.report=report;realMonitor.error=null;if(telemetry&&telemetry.version===0)telemetry.percent=report.battery;}
+ updateRealUi();
+}
+function updateRealUi(){
+ const text=realMonitorText();
+ $$('#realInfo').forEach(el=>{el.innerHTML=text;});
+ if(!$('#viewer')?.hidden){
+  $$('#page .pins button[data-pin]').forEach(btn=>{
+   const p=btn.dataset.pin,bit=Number(p.slice(3));
+   if(realMonitor.active&&realMonitor.report){
+    const low=(p.startsWith('P0.')?((realMonitor.report.p0>>>bit)&1):((realMonitor.report.p1>>>bit)&1))===0;
+    btn.classList.toggle('on',low);
+   }
+  });
+ }
+ const consistent=!fromDevice().length;
+ $$('#board .key').forEach(el=>{
+  if(!realMonitor.active||!realMonitor.report||!consistent||!applied?.layout){el.classList.remove('real-down');return;}
+  const k=applied.layout.board.keys.find(x=>x.id===el.dataset.id);
+  const idx=k?actions.indexOf(k.action):-1;
+  el.classList.toggle('real-down',idx>=0&&Boolean(realMonitor.report.keys&(1<<idx)));
+ });
+}
+async function toggleRealMonitor(){
+ if(deviceBusy)return;
+ if(realMonitor.active){await device.stopMonitor();realMonitor.active=false;realMonitor.report=null;render();return;}
+ if(!device.connected){toast('请先连接设备');return;}
+ deviceBusy=true;renderConnectionUi();
+ realMonitor.active=true;realMonitor.report=null;realMonitor.error=null;
+ try{await device.startMonitor(handleRealReport);render();}
+ catch(error){realMonitor.active=false;realMonitor.error=error.message||String(error);toast(realMonitor.error);render();}
+ finally{deviceBusy=false;renderConnectionUi();}
+}
+function updateConnectionStatic(){
+ renderConnectionUi();
+}
+$('#connectBtn')?.addEventListener('click',toggleConnection);
+$('#v3file')?.addEventListener('change',async e=>{
+ const file=e.target.files?.[0];if(file)await importProfileFile(file);e.target.value='';
+});
+navigator.hid?.addEventListener('disconnect',async e=>{
+ if(device.hid.device&&e.device===device.hid.device){
+  await device.disconnect();
+  deviceInfo=null;telemetry=null;realMonitor.active=false;realMonitor.report=null;
+  toast('设备已断开');render();
+ }
+});
+if(applied?.layout&&applied.profile){
+ // Keep the last confirmed device snapshot self-consistent after reload.
+ if(!applied.options)applied.options={...settingsOf(),mode:state.mode};
+}
