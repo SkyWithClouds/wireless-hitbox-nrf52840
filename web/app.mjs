@@ -41,6 +41,7 @@ function notify(message) {
 function render() {
   if (!profile) return;
   trackChanges();
+  $('#clock-warning').hidden = !usesOldClock();
   $('#profile-name').value = profile.meta.name;
   $$('[data-board]').forEach((el) => (el.value = profile.layout.board[el.dataset.board]));
   $('#board-title').textContent = profile.meta.name;
@@ -186,6 +187,7 @@ function load(value, quiet = false, preset = '') {
   lastSaved = JSON.stringify(value);
   historyStack = [];
   cursor = -1;
+  setZoom(false);
   selected = Math.max(0, profile.keys.findIndex(k => k.action === 'A1'));
   capturing = false;
   $('#error').textContent = $('#search').value = '';
@@ -607,6 +609,7 @@ $('#monitor').onclick = async () => {
 };
 deviceAction('save-device', async () => {
   if (validate().length) throw Error('请先修复配置错误');
+  if (usesOldClock() && !confirm('此 20cm 配置使用外部晶振。已确认板上装有 32.768 kHz 晶振？')) return;
   if (!confirm('确认实际接线和电源引脚？使用 P0.09/10 时，电池启动会将 NFC 引脚切换为 GPIO。')) return;
   await hid.writeConfig(configBytes().payload);
   markSaved();
@@ -638,6 +641,7 @@ $('#bin-file').onchange = async (e) => {
 $('#download-uf2').onclick = async () => {
   try {
     if (validate().length) throw Error('配置校验未通过');
+    if (usesOldClock() && !confirm('此 20cm 配置使用外部晶振。已确认板上装有 32.768 kHz 晶振？')) return;
     const { hw, layout } = configBytes();
     let app = bundledBin;
     if (!app) {
@@ -755,6 +759,29 @@ function selectKey(index) {
   render();
   if (matchMedia('(max-width: 820px)').matches) $('aside').scrollIntoView({block:'nearest'});
 }
+function usesOldClock() {
+  const board = profile.layout.board;
+  return profile.hardware.lf_xtal && board.width === 200 && board.height === 100 &&
+    (profile.keys.length === 19 || profile.meta.name.toLowerCase().includes('20cm'));
+}
+$('#use-rc').onclick = () => {
+  profile.hardware.lf_xtal = false;
+  render();
+};
+function setZoom(zoomed) {
+  const viewport = $('.viewport');
+  viewport.classList.toggle('zoomed',zoomed);
+  $('#zoom').setAttribute('aria-pressed',String(zoomed));
+  $('#zoom span').textContent = zoomed ? '适应窗口' : '放大布局';
+  const key = $('#board .selected');
+  if (zoomed && key) {
+    const {x,y,width,height} = key.getBoundingClientRect();
+    const box = viewport.getBoundingClientRect();
+    viewport.scrollLeft += x - box.x + (width - box.width) / 2;
+    viewport.scrollTop += y - box.y + (height - box.height) / 2;
+  }
+}
+$('#zoom').onclick = () => setZoom(!$('.viewport').classList.contains('zoomed'));
 $('#previous').onclick = () => selectKey(selected - 1);
 $('#next').onclick = () => selectKey(selected + 1);
 $('#pins').onchange = e => $('#board').classList.toggle('hide-pins', !e.target.checked);

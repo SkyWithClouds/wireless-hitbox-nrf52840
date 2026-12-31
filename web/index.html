@@ -68,6 +68,10 @@
         <span id="dirty"></span>
       </div>
       <div id="error" role="alert"></div>
+      <div id="clock-warning" hidden role="alert">
+        <span>当前 20cm 配置启用了外部低频晶振。这批实测板使用内部 RC，请核对后再写入或导出 UF2。</span>
+        <button id="use-rc">改用内部 RC</button>
+      </div>
       <section class="workspace">
         <article class="panel main-panel">
           <div class="head">
@@ -79,9 +83,12 @@
             <button id="add-key" data-icon="plus">新增按键</button>
           </div>
           <div id="layout" class="view">
-            <div class="canvas-wrap"><svg id="board" xmlns="http://www.w3.org/2000/svg"></svg></div>
+            <div class="canvas-wrap">
+              <div class="viewport"><svg id="board" xmlns="http://www.w3.org/2000/svg"></svg></div>
+            </div>
             <div class="legend">
               <span><i></i>普通</span><span><i></i>选中</span><span><i></i>按下</span>
+              <button id="zoom" data-icon="zoom" aria-pressed="false"><span>放大布局</span></button>
               <label><input id="pins" type="checkbox" checked />显示 GPIO</label>
             </div>
           </div>

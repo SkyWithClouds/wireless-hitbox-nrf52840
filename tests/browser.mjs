@@ -73,6 +73,12 @@ try {
   }
   await page.screenshot({ path: 'evidence/20cm.png', fullPage: true });
   assert.equal(await page.inputValue('[data-hw=lf_xtal]'), 'false');
+  await page.click('[data-tab=hardware]');
+  await page.selectOption('[data-hw=lf_xtal]', 'true');
+  await page.waitForSelector('#clock-warning');
+  await page.click('#use-rc');
+  assert.ok(await page.isHidden('#clock-warning'));
+  await page.click('[data-tab=key]');
   await page.click('#dark');
   assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(11, 16, 22)');
   await page.screenshot({ path: 'evidence/dark.png', fullPage: true });
@@ -116,6 +122,11 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: 'evidence/mobile.png', fullPage: true });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.click('#zoom');
+  assert.ok(await page.locator('.viewport').evaluate(el => el.scrollWidth >= 2 * el.clientWidth));
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.screenshot({path:'evidence/mobile-zoom.png',fullPage:true});
+  await page.click('#zoom');
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.setInputFiles('#file', 'profiles/20cm_nrf.json');
   await page.waitForSelector('[data-slot="18"]');

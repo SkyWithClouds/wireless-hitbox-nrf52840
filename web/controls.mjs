@@ -1,6 +1,7 @@
 
 // Inline paths keep the single-file configurator usable without network access.
 const paths = {
+  zoom: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6M7 10h6m-3-3v6',
   undo: 'M9 4 3 10l6 6M3 10h11a6 6 0 0 1 6 6v3',
   redo: 'm15 4 6 6-6 6m6-6H10a6 6 0 0 0-6 6v3',
   usb: 'M12 22V3m-3 3 3-4 3 4m-3 10 6-4V9m-6 10-6-4v-4m11-4h2v2h-2zM5 10a1 1 0 1 0 2 0 1 1 0 1 0-2 0',

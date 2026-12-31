@@ -82,8 +82,15 @@ details[open] summary:after { transform:rotate(225deg);margin-top:6px }
 .views .active { color:var(--blue);background:var(--tint);font-weight:600 }
 #add-key,#monitor { font-size:13px;min-height:33px;padding:5px 10px }
 .view { flex:1 }
-.canvas-wrap { flex:1;display:grid;place-items:center;background-color:var(--soft);background-image:radial-gradient(var(--dot) .9px,transparent 1px);background-size:15px 15px;padding:12px 10px 0 }
+.canvas-wrap { flex:1;display:flex;align-items:center;min-height:0;background-color:var(--soft);background-image:radial-gradient(var(--dot) .9px,transparent 1px);background-size:15px 15px;padding:12px 10px 0 }
 #board { width:100%;display:block;max-height:485px;overflow:visible }
+.viewport { overflow:auto;max-height:485px;width:100%;scrollbar-width:thin }
+.viewport.zoomed #board { width:200%;max-height:none }
+#zoom { margin-left:auto;color:var(--sub);font-size:inherit;background:transparent;padding:0 2px;border:0;min-height:24px }
+#zoom[aria-pressed=true] { color:var(--blue) }
+#clock-warning { display:flex;gap:12px;align-items:center;justify-content:space-between;background:#fff7dd;color:#774609;padding:10px 16px;margin-bottom:14px;border:1px solid #e6c784;border-radius:6px }
+#use-rc { color:#774609;background:#fffefa;border-color:#e0bb71 }
+
 .board { fill:var(--board);stroke:var(--rim);stroke-width:.35;filter:drop-shadow(0 1.2px 0 var(--socket)) }
 .cutout,.oled-box { fill:var(--soft);stroke:var(--rim);stroke-dasharray:1.25 1;stroke-width:.36 }
 .symbol { fill:none;stroke:var(--rim);stroke-width:.65;stroke-linecap:round }
@@ -109,7 +116,7 @@ details[open] summary:after { transform:rotate(225deg);margin-top:6px }
 .legend i { display:inline-block;border-radius:50%;background:var(--key);border:1px solid var(--rim);width:11px;height:11px }
 .legend span:nth-child(2) i { background:var(--primary);border-color:var(--primary) }
 .legend span:nth-child(3) i { background:#07996d;border-color:#07996d }
-.legend label,#monitor,.key-heading .group { margin-left:auto }
+#monitor,.key-heading .group { margin-left:auto }
 .panel-foot { padding:12px 20px;border-top:1px solid var(--line);gap:14px }
 #board-edit { padding:0;color:var(--ink);min-height:32px;max-width:42% }
 #board-title,#rows button,#pads span,#slots button:first-child { overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
@@ -224,6 +231,12 @@ dialog::backdrop { background:#121c3277 }
   .legend,.panel-foot { font-size:11px;gap:7px;flex-wrap:wrap }
   .panel-foot { padding:6px }
   .legend span { gap:4px }
+  .legend { flex-wrap:wrap;gap:6px }
+  #zoom { gap:3px }
+  #zoom .icon { width:13px }
+  #clock-warning { flex-wrap:wrap;font-size:13px }
+  .viewport { max-height:380px }
+  .viewport.zoomed #board { width:250% }
   #board-edit { font-size:12px }
   #mapping,#viewer { padding:10px }
   #toast { width:max-content }
