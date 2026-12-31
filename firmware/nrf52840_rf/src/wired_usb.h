@@ -1,0 +1,75 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include "usb_config_hid.h"
+
+// Actual USB descriptors and pure runtime helpers shared with host tests.
+// Interface 0 stays the original 64-byte vendor WebHID interface (usage page
+// 0xFF00, usage 1). Interface 1 is an independent standard HID Game Pad.
+#define WIRED_USB_VID 0xCafeu
+#define WIRED_USB_PID_LEGACY 0x5284u
+#define WIRED_USB_PID_COMPOSITE 0x5285u
+
+enum { WIRED_ITF_VENDOR=0, WIRED_ITF_GAMEPAD=1 };
+enum { WIRED_VENDOR_REPORT_LEN=64, WIRED_GAMEPAD_REPORT_LEN=6 };
+enum { WIRED_GAMEPAD_BUTTONS=19, WIRED_GAMEPAD_HAT_NULL=0x0f };
+
+extern const uint8_t wired_device_desc[];
+extern const uint16_t wired_device_desc_len;
+extern const uint8_t wired_config_desc[];
+extern const uint16_t wired_config_desc_len;
+extern const uint8_t wired_vendor_report_desc[];
+extern const uint16_t wired_vendor_report_desc_len;
+extern const uint8_t wired_gamepad_report_desc[];
+extern const uint16_t wired_gamepad_report_desc_len;
+
+// TinyUSB HID report type values (usb.org HID 1.11): Input=1, Output=2, Feature=3.
+enum { WIRED_HID_REPORT_INPUT=1, WIRED_HID_REPORT_OUTPUT=2, WIRED_HID_REPORT_FEATURE=3 };
+
+// Only interface 0 output reports with report ID 0 may reach the vendor command
+// state machine. The standard gamepad interface has no command/reboot path.
+bool wired_hid_accepts_vendor_request(uint8_t instance, uint8_t report_id,
+                                      uint8_t report_type, uint16_t bufsize);
+
+// Convert the logical 23-action hitbox mask (bit order identical to the web
+// fixed table: Up,Down,Left,Right,A1..A14,F1..F5) into the standard gamepad
+// input report: X, Y (centered -127..127 => 0), 19 buttons, 8-way hat + pad.
+void wired_gamepad_report(uint32_t logical_buttons, bool locked,
+                          uint8_t out[WIRED_GAMEPAD_REPORT_LEN]);
+
+// Non-blocking gamepad report queue state. A failed/NAK send never clears
+// pending, so a release edge cannot be lost while the endpoint is busy.
+typedef struct {
+    uint8_t last[WIRED_GAMEPAD_REPORT_LEN];
+    uint8_t desired[WIRED_GAMEPAD_REPORT_LEN];
+    bool have_last;
+    bool pending;
+} wired_gamepad_tx_t;
+void wired_gamepad_tx_reset(wired_gamepad_tx_t *tx);
+void wired_gamepad_tx_update(wired_gamepad_tx_t *tx,
+                             const uint8_t report[WIRED_GAMEPAD_REPORT_LEN]);
+void wired_gamepad_tx_sent(wired_gamepad_tx_t *tx,
+                           const uint8_t report[WIRED_GAMEPAD_REPORT_LEN]);
+
+// Non-blocking USBD start sequence: init -> wait for all power/clock events ->
+// ready. No flag is waited for in a busy loop here.
+typedef enum {
+    WIRED_USB_BOOT_NONE=0, WIRED_USB_BOOT_INIT, WIRED_USB_BOOT_READY
+} wired_usb_boot_action_t;
+typedef struct {
+    bool present, output_ready, usbd_ready, hfclk_ready;
+} wired_usb_boot_inputs_t;
+typedef struct {
+    bool started, ready;
+} wired_usb_boot_t;
+wired_usb_boot_action_t wired_usb_boot_step(wired_usb_boot_t *boot,
+                                            const wired_usb_boot_inputs_t *in);
+
+// Telemetry is sampled only after USB enumeration (mounted and not suspended)
+// and never while configuration is invalid. The 5 s cadence starts from the
+// first post-enumeration sample; a failed sample never blocks USB servicing.
+bool wired_telemetry_should_sample(bool usb_active, bool config_valid, bool have_sample,
+                                   uint32_t now_us, uint32_t sampled_us);
+void wired_telemetry_finalize(telemetry_t *t, uint8_t battery, bool config_valid,
+                              bool internal_vddh, bool usb_present, bool sample_valid,
+                              bool have_sample, uint32_t age_ms);

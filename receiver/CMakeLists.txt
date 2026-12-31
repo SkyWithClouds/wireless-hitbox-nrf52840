@@ -26,7 +26,7 @@ endif()
 add_executable(v2_tx_nrf52840_universal.elf
   ${rf_src}/tx.c ${rf_src}/tx_io.c ${rf_src}/config.c ${rf_src}/ui.c
   ${rf_src}/pairing.c ${rf_src}/universal_cfg.c ${rf_src}/universal_cfg_runtime.c
-  ${rf_src}/universal_usb.c ${rf_src}/usb_config_hid.c
+  ${rf_src}/universal_usb.c ${rf_src}/usb_config_hid.c ${rf_src}/wired_usb.c
   ${tinyusb}/src/tusb.c ${tinyusb}/src/common/tusb_fifo.c
   ${tinyusb}/src/device/usbd.c ${tinyusb}/src/device/usbd_control.c
   ${tinyusb}/src/class/hid/hid_device.c

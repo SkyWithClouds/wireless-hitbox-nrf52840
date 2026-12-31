@@ -11,6 +11,12 @@ const statuses = [
   '设备忙',
 ];
 export const TELEMETRY_LENGTH = 16;
+// Composite wired firmware uses a new PID so Windows cannot reuse a cached
+// single-interface configuration; old CAFE:5284 devices remain selectable.
+export const HID_DEVICE_FILTERS = [
+  { vendorId: 0xcafe, productId: 0x5285, usagePage: 0xff00, usage: 1 },
+  { vendorId: 0xcafe, productId: 0x5284, usagePage: 0xff00, usage: 1 },
+];
 const telemetrySources = ['none', 'internal_vddh', 'external_ain'];
 export function parseTelemetry(bytes) {
   if (!bytes || bytes.length !== TELEMETRY_LENGTH) throw Error('遥测长度错误');
@@ -56,7 +62,7 @@ export class HitboxHID {
   async connect() {
     if (!navigator.hid) throw Error('WebHID 需要支持该功能的 Chrome 或 Edge 安全上下文');
     const devices = await navigator.hid.requestDevice({
-      filters: [{ vendorId: 0xcafe, productId: 0x5284, usagePage: 0xff00, usage: 1 }],
+      filters: HID_DEVICE_FILTERS,
     });
     if (!devices.length) return false;
     this.device = devices[0];

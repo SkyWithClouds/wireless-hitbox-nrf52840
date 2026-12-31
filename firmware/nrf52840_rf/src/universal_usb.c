@@ -1,4 +1,5 @@
 #include "universal_usb.h"
+#include "wired_usb.h"
 #include "tx_io.h"
 #include "universal_cfg_runtime.h"
 #include "network.h"
@@ -9,35 +10,25 @@
 
 #include "usb_config_hid.h"
 static monitor_t live;
-static const uint8_t report_desc[] = {
-    0x06,0x00,0xff, 0x09,0x01, 0xa1,0x01,
-    0x15,0x00, 0x26,0xff,0x00, 0x75,0x08, 0x95,0x40,
-    0x09,0x01, 0x81,0x02, 0x95,0x40, 0x09,0x02, 0x91,0x02, 0xc0
-};
-static const tusb_desc_device_t device_desc = {
-    .bLength=sizeof(tusb_desc_device_t), .bDescriptorType=TUSB_DESC_DEVICE,
-    .bcdUSB=0x0200, .bDeviceClass=0, .bDeviceSubClass=0, .bDeviceProtocol=0,
-    .bMaxPacketSize0=64, .idVendor=0xCafe, .idProduct=0x5284, .bcdDevice=0x0100,
-    .iManufacturer=1, .iProduct=2, .iSerialNumber=3, .bNumConfigurations=1
-};
-static const uint8_t config_desc[] = {
-    9,2,41,0,1,1,0,0x80,50,
-    9,4,0,0,2,3,0,0,4,
-    9,0x21,0x11,0x01,0,1,0x22,(uint8_t)sizeof(report_desc),(uint8_t)(sizeof(report_desc)>>8),
-    7,5,0x81,3,64,0,1,
-    7,5,0x01,3,64,0,1
-};
 static const char *strings[] = {"\x09\x04","Hitbox","Universal Hitbox TX","","Configuration"};
 extern void tusb_hal_nrf_power_event(uint32_t event);
 static bool response_pending, usb_started, usb_ready, reboot_pending;
 volatile bool universal_usb_requested;
 static uint32_t reboot_deadline, probe_start;
 static bool probing;
+static wired_usb_boot_t boot;
+static wired_gamepad_tx_t gamepad_tx;
+static uint8_t gamepad_current[WIRED_GAMEPAD_REPORT_LEN];
+
 uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance)
-{ (void)instance; return report_desc; }
-uint8_t const *tud_descriptor_device_cb(void) { return (const uint8_t *)&device_desc; }
+{
+    if(instance==WIRED_ITF_VENDOR)return wired_vendor_report_desc;
+    if(instance==WIRED_ITF_GAMEPAD)return wired_gamepad_report_desc;
+    return NULL;
+}
+uint8_t const *tud_descriptor_device_cb(void) { return wired_device_desc; }
 uint8_t const *tud_descriptor_configuration_cb(uint8_t index)
-{ (void)index; return config_desc; }
+{ (void)index; return wired_config_desc; }
 uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
 {
     (void)langid;
@@ -63,6 +54,11 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
 bool universal_usb_present(void)
 { return (NRF_POWER->USBREGSTATUS&POWER_USBREGSTATUS_VBUSDETECT_Msk)!=0; }
 
+bool universal_usb_active(void)
+{ return usb_ready && tud_mounted() && !tud_suspended(); }
+
+bool universal_usb_probing(void){ return probing; }
+
 void universal_usb_init(void)
 {
     for(unsigned i=0;i<2;i++){
@@ -78,6 +74,10 @@ void universal_usb_init(void)
     NVIC_SetPriority(USBD_IRQn,3);
     NVIC_EnableIRQ(POWER_CLOCK_IRQn);
     universal_usb_requested=universal_usb_present();
+    response_pending=reboot_pending=probing=false;
+    boot=(wired_usb_boot_t){0};
+    wired_gamepad_tx_reset(&gamepad_tx);
+    wired_gamepad_report(0,false,gamepad_current);
 }
 
 void universal_usb_power_irq(void)
@@ -98,11 +98,45 @@ void universal_usb_snapshot(uint32_t keys,uint8_t selector,uint8_t battery,const
     else live.telemetry=(telemetry_t){0};
 }
 
+void universal_usb_gamepad_set(const uint8_t report[WIRED_GAMEPAD_REPORT_LEN])
+{
+    memcpy(gamepad_current,report,WIRED_GAMEPAD_REPORT_LEN);
+    wired_gamepad_tx_update(&gamepad_tx,report);
+}
+void universal_usb_gamepad_neutral(void)
+{
+    uint8_t neutral[WIRED_GAMEPAD_REPORT_LEN];
+    wired_gamepad_report(0,false,neutral);
+    universal_usb_gamepad_set(neutral);
+}
+
+void tud_mount_cb(void)
+{
+    wired_gamepad_tx_reset(&gamepad_tx);
+    wired_gamepad_report(0,false,gamepad_current);
+}
+void tud_umount_cb(void)
+{
+    wired_gamepad_tx_reset(&gamepad_tx);
+    wired_gamepad_report(0,false,gamepad_current);
+}
+void tud_suspend_cb(bool remote_wakeup_en)
+{
+    (void)remote_wakeup_en;
+    wired_gamepad_tx_reset(&gamepad_tx);
+    wired_gamepad_report(0,false,gamepad_current);
+}
+void tud_resume_cb(void)
+{
+    wired_gamepad_tx_reset(&gamepad_tx);
+    wired_gamepad_report(0,false,gamepad_current);
+}
+
 void tud_hid_set_report_cb(uint8_t instance,uint8_t report_id,hid_report_type_t report_type,
                            uint8_t const *buffer,uint16_t bufsize)
 {
-    if(instance || report_id || report_type!=HID_REPORT_TYPE_OUTPUT ||
-       bufsize<2 || response_pending || reboot_pending)return;
+    if(!wired_hid_accepts_vendor_request(instance,report_id,(uint8_t)report_type,bufsize) ||
+       response_pending || reboot_pending)return;
     hid_request(buffer,bufsize,&live);
     response_pending=true;
     if(response[2])return;
@@ -115,18 +149,31 @@ void tud_hid_set_report_cb(uint8_t instance,uint8_t report_id,hid_report_type_t 
 }
 uint16_t tud_hid_get_report_cb(uint8_t instance,uint8_t report_id,hid_report_type_t report_type,
                                uint8_t *buffer,uint16_t reqlen)
-{ (void)instance;(void)report_id;(void)report_type;(void)buffer;(void)reqlen;return 0; }
+{
+    if(instance!=WIRED_ITF_GAMEPAD || report_id!=0 ||
+       report_type!=HID_REPORT_TYPE_INPUT)return 0;
+    uint16_t n=reqlen<WIRED_GAMEPAD_REPORT_LEN?reqlen:WIRED_GAMEPAD_REPORT_LEN;
+    memcpy(buffer,gamepad_current,n);
+    return n;
+}
 
 void universal_usb_service(void)
 {
-    if(!usb_started){
-        if(!universal_usb_present() || !tusb_init())return;
+    wired_usb_boot_inputs_t inputs={
+        .present=universal_usb_present(),
+        .output_ready=(NRF_POWER->USBREGSTATUS&POWER_USBREGSTATUS_OUTPUTRDY_Msk)!=0,
+        .usbd_ready=(NRF_USBD->EVENTCAUSE&USBD_EVENTCAUSE_READY_Msk)!=0,
+        .hfclk_ready=(NRF_CLOCK->HFCLKSTAT&(CLOCK_HFCLKSTAT_STATE_Msk|CLOCK_HFCLKSTAT_SRC_Msk))
+            ==(CLOCK_HFCLKSTAT_STATE_Msk|CLOCK_HFCLKSTAT_SRC_Msk)
+    };
+    wired_usb_boot_action_t action=wired_usb_boot_step(&boot,&inputs);
+    if(action==WIRED_USB_BOOT_INIT){
+        if(!tusb_init()){boot.started=false;return;}
         usb_started=true;
         tusb_hal_nrf_power_event(0);
+        return;
     }
-    if(!usb_ready && (NRF_POWER->USBREGSTATUS & POWER_USBREGSTATUS_OUTPUTRDY_Msk) &&
-       (NRF_USBD->EVENTCAUSE & USBD_EVENTCAUSE_READY_Msk) &&
-       (NRF_CLOCK->HFCLKSTAT & CLOCK_HFCLKSTAT_SRC_Msk)){
+    if(action==WIRED_USB_BOOT_READY){
         tusb_hal_nrf_power_event(2);
         usb_ready=true;
     }
@@ -137,14 +184,20 @@ void universal_usb_service(void)
         board_probe(false);
     }
     tud_task_ext(0,false);
-    if(response_pending && tud_hid_ready() && tud_hid_report(0,response,sizeof(response))){
+    if(response_pending && tud_hid_n_ready(WIRED_ITF_VENDOR) &&
+       tud_hid_n_report(WIRED_ITF_VENDOR,0,response,sizeof(response))){
         response_pending=false;
         if(reboot_pending)reboot_deadline=(NRF_RTC2->COUNTER+656u)&0xffffffu;
     }
-    if(reboot_pending && !response_pending && tud_hid_ready() &&
+    if(reboot_pending && !response_pending && tud_hid_n_ready(WIRED_ITF_VENDOR) &&
        ((NRF_RTC2->COUNTER-reboot_deadline)&0xffffffu)<0x800000u){
         NRF_POWER->GPREGRET=0x57;
         NVIC_SystemReset();
+    }
+    if(universal_usb_active() && wired_gamepad_tx_pending(&gamepad_tx) &&
+       tud_hid_n_ready(WIRED_ITF_GAMEPAD)){
+        if(tud_hid_n_report(WIRED_ITF_GAMEPAD,0,gamepad_tx.desired,WIRED_GAMEPAD_REPORT_LEN))
+            wired_gamepad_tx_sent(&gamepad_tx,gamepad_tx.desired);
     }
 }
 void universal_usb_stop(void)

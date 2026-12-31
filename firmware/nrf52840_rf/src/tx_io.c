@@ -81,14 +81,25 @@ bool board_init(void)
     if((NRF_CLOCK->LFCLKSTAT&CLOCK_LFCLKSTAT_STATE_Msk) &&
        ((NRF_CLOCK->LFCLKSTAT&CLOCK_LFCLKSTAT_SRC_Msk)>>CLOCK_LFCLKSTAT_SRC_Pos)!=source){
         NRF_CLOCK->TASKS_LFCLKSTOP=1;
-        while(NRF_CLOCK->LFCLKSTAT&CLOCK_LFCLKSTAT_STATE_Msk){}
+#ifdef TX_UNIVERSAL
+        uint32_t spins=0;
+#endif
+        while(NRF_CLOCK->LFCLKSTAT&CLOCK_LFCLKSTAT_STATE_Msk){
+#ifdef TX_UNIVERSAL
+            if(universal_usb_present() && ++spins>1000000u)return false;
+#endif
+        }
     }
     if(!(NRF_CLOCK->LFCLKSTAT&CLOCK_LFCLKSTAT_STATE_Msk)){
         NRF_CLOCK->LFCLKSRC=source;
         NRF_CLOCK->TASKS_LFCLKSTART=1;
+#ifdef TX_UNIVERSAL
+        uint32_t spins=0;
+#endif
         while(!(NRF_CLOCK->LFCLKSTAT&CLOCK_LFCLKSTAT_STATE_Msk)){
 #ifdef TX_UNIVERSAL
             if(source==CLOCK_LFCLKSRC_SRC_Xtal && universal_usb_present())NVIC_SystemReset();
+            if(universal_usb_present() && ++spins>4000000u)return false;
 #endif
         }
     }
@@ -118,8 +129,10 @@ void board_arm_wakeup(uint32_t raw,unsigned switches)
 
 static bool wait_event(volatile uint32_t *event)
 {
-    uint32_t start=NRF_RTC2->COUNTER;
-    while(!*event && ((NRF_RTC2->COUNTER-start)&0xffffff)<32){}
+    uint32_t start=NRF_RTC2->COUNTER, spins=0;
+    // Bounded by both the LF clock and a spin guard so a stopped RTC or stuck
+    // SAADC event cannot hang the USB service loop.
+    while(!*event && ((NRF_RTC2->COUNTER-start)&0xffffff)<32 && ++spins<100000u){}
     return *event!=0;
 }
 static int adc_mv(unsigned channel)

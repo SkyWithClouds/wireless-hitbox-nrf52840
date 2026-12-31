@@ -162,13 +162,21 @@ static void configure_usb(void)
 {
     static hb_keys_t keys;
     static telemetry_t telemetry;
+    static layer_state_t layer;
+    static selector_t selector;
     uint8_t battery=0;
-    uint32_t measured=0,sampled=0;
+    uint32_t sampled=0,mode_time=0;
     uint16_t sample_seq=0;
     bool sample_valid=false,have_sample=false,reload=true,valid=false;
+    bool selector_ready=false,mode_started=false,was_active=false,was_probing=false;
     network_load();
     __enable_irq();
     while(universal_usb_present()){
+        // USB startup and control transfers run before any ADC, key scan,
+        // telemetry or layer work so none of them can delay first enumeration.
+        universal_usb_service();
+        bool active=universal_usb_active();
+        bool probing=universal_usb_probing();
         if(reload){
             board_safe_isolate();
             valid=universal_cfg_load();
@@ -178,64 +186,96 @@ static void configure_usb(void)
             NRF_RTC2->PRESCALER=0;
             NRF_RTC2->TASKS_START=1;
             keys=(hb_keys_t){0};
-            measured=now_us()-5000000u;
+            layer=(layer_state_t){.mode=LOCKED};
+            selector=(selector_t){.stable=LOCKED,.candidate=UNCERTAIN};
+            selector_ready=tx_board.selector!=ANALOG_SELECTOR;
+            mode_started=false;
             sampled=0;sample_seq=0;sample_valid=false;have_sample=false;battery=0;
             telemetry=(telemetry_t){0};
             telemetry.percent=TELEMETRY_PERCENT_INVALID;
             telemetry.age_ms=TELEMETRY_AGE_UNKNOWN;
+            universal_usb_gamepad_neutral();
+            reload=false;
         }
-        uint32_t now=now_us(),stable=0;
+        if(!active || probing){
+            // Suspend/disconnect, probe, unconfigured or reload: no game input.
+            layer.mode=UNCERTAIN;
+            selector_ready=tx_board.selector!=ANALOG_SELECTOR;
+            mode_started=false;
+            if(tx_board.selector==ANALOG_SELECTOR)selector_ready=false;
+            if(was_active || was_probing)universal_usb_gamepad_neutral();
+        }else if(!was_active || was_probing){
+            // Becoming active (enumeration/resume/probe end) requires a fresh
+            // sample and suppresses keys already held across the transition.
+            keys=(hb_keys_t){0};
+            layer=(layer_state_t){.mode=UNCERTAIN};
+            selector=(selector_t){.stable=LOCKED,.candidate=UNCERTAIN};
+            selector_ready=tx_board.selector!=ANALOG_SELECTOR;
+            mode_started=false;
+            universal_usb_gamepad_neutral();
+        }
+        uint32_t now=now_us(),raw=0,stable=0,mapped=0;
         enum tx_mode mode=UNCERTAIN;
-        bool usb_present=universal_usb_present();
         if(valid){
-            stable=hb_sample_for(&keys,board_keys(),now,tx_board.debounce_ms*1000u);
-            mode=board_sample_mode();
-            if(now-measured>=5000000u){
-                board_battery_sample_t sample;
-                bool ok=board_battery_measure(&sample);
-                sample_seq++;
-                sampled=now;
-                have_sample=true;
-                sample_valid=ok;
-                telemetry.seq=sample_seq;
-                telemetry.raw_mv=telemetry.mv=0;
-                telemetry.source=TELEMETRY_SOURCE_NONE;
-                if(ok){
-                    battery=sample.percent;
-                    telemetry.raw_mv=sample.raw_mv;
-                    telemetry.mv=sample.mv>0xffffu?0xffffu:(uint16_t)sample.mv;
-                    telemetry.source=sample.source==BATTERY_SRC_INTERNAL_VDDH?
-                        TELEMETRY_SOURCE_INTERNAL_VDDH:TELEMETRY_SOURCE_EXTERNAL_AIN;
+            raw=board_keys();
+            stable=hb_sample_for(&keys,raw,now,(uint32_t)tx_board.debounce_ms*1000u);
+            if(tx_board.selector!=ANALOG_SELECTOR){
+                mode=board_sample_mode();
+            }else if(active && !probing){
+                // Analog selector is sampled only after USB is active, with
+                // the same confirmation/Fault timing used by the game loop.
+                if(!mode_started || now-mode_time>=MODE_PERIOD_US){
+                    confirm_mode(&selector,board_sample_mode(),now);
+                    if(selector.samples==3 || now>=FAULT_US)selector_ready=true;
+                    mode_time=now;
+                    mode_started=true;
                 }
-                measured=now;
+                mode=selector.stable;
+            }else{
+                mode=selector.stable;
+            }
+            if(active && !probing){
+                layer_output_t out=map_layer(&layer,&tx_board,mode,raw,stable,keys.blocked);
+                if(selector_ready)mapped=out.buttons;
+            }else{
+                layer.mode=UNCERTAIN;
             }
         }
-        uint8_t caps=TELEMETRY_CAP_MV|TELEMETRY_CAP_AGE|TELEMETRY_CAP_USB|TELEMETRY_CAP_CONFIG_WRITE;
-        if(valid)caps|=tx_board.battery==INTERNAL_VDDH?TELEMETRY_CAP_RAIL_SOURCE:TELEMETRY_CAP_CELL_SOURCE;
-        telemetry.caps=caps;
-        telemetry.usb_present=usb_present?1:0;
+        // Telemetry is never sampled before USB first enumerates. Sampling is
+        // bounded in adc_mv() and failure only clears the sample fields.
+        if(wired_telemetry_should_sample(active && valid && !probing,valid,
+                                         have_sample,now,sampled)){
+            board_battery_sample_t sample;
+            bool ok=board_battery_measure(&sample);
+            sample_seq++;
+            sampled=now;
+            have_sample=true;
+            sample_valid=ok;
+            telemetry.seq=sample_seq;
+            telemetry.raw_mv=telemetry.mv=0;
+            telemetry.source=TELEMETRY_SOURCE_NONE;
+            if(ok){
+                battery=sample.percent;
+                telemetry.raw_mv=sample.raw_mv;
+                telemetry.mv=sample.mv>0xffffu?0xffffu:(uint16_t)sample.mv;
+                telemetry.source=sample.source==BATTERY_SRC_INTERNAL_VDDH?
+                    TELEMETRY_SOURCE_INTERNAL_VDDH:TELEMETRY_SOURCE_EXTERNAL_AIN;
+            }
+        }
         uint32_t age=have_sample?(now-sampled)/1000u:TELEMETRY_AGE_UNKNOWN;
-        telemetry.age_ms=age;
-        telemetry.validity=0;
-        telemetry.percent=TELEMETRY_PERCENT_INVALID;
-        if(sample_valid){
-            if(age<=TELEMETRY_FRESH_MS)telemetry.validity|=TELEMETRY_VALID_FRESH;
-            telemetry.validity|=TELEMETRY_VALID_SAMPLE;
-            // Internal VDDH/5 follows the USB supply rail when VBUS is present,
-            // so it must never be reported or estimated as a battery cell.
-            bool cell=telemetry.source==TELEMETRY_SOURCE_EXTERNAL_AIN ||
-                (telemetry.source==TELEMETRY_SOURCE_INTERNAL_VDDH && !usb_present);
-            if(cell){
-                telemetry.validity|=TELEMETRY_VALID_CELL;
-                if(telemetry.validity&TELEMETRY_VALID_FRESH){
-                    telemetry.validity|=TELEMETRY_VALID_ESTIMATE;
-                    telemetry.percent=battery;
-                }
-            }
-        }
+        wired_telemetry_finalize(&telemetry,battery,valid,
+                                 tx_board.battery==INTERNAL_VDDH,universal_usb_present(),
+                                 sample_valid,have_sample,age);
+        uint8_t report[WIRED_GAMEPAD_REPORT_LEN];
+        bool game_enabled=valid && active && !probing && selector_ready;
+        if(game_enabled)wired_gamepad_report(mapped,mode==LOCKED,report);
+        else wired_gamepad_report(0,false,report);
         universal_usb_snapshot(stable,mode,battery,&telemetry);
+        universal_usb_gamepad_set(report);
         universal_usb_service();
         reload=universal_cfg_take_apply_pending();
+        was_active=active;
+        was_probing=probing;
     }
     universal_usb_stop();
     board_safe_isolate();

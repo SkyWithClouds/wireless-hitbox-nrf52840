@@ -89,7 +89,7 @@ test('duplicate GPIO and illegal AIN assignments are rejected with field paths',
 });
 
 import { decodeProfile } from '../web/schema.mjs';
-import { HitboxHID, parseTelemetry, TELEMETRY_LENGTH } from '../web/webhid.mjs';
+import { HitboxHID, parseTelemetry, TELEMETRY_LENGTH, HID_DEVICE_FILTERS } from '../web/webhid.mjs';
 import { V3Device } from '../web/v3/transport.mjs';
 import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
@@ -368,6 +368,74 @@ test('telemetry returns null on legacy firmware and keeps old commands working',
   const monitor = await host.monitor(false);
   assert.equal(monitor.length, 12);
   assert.equal(monitor[11], 65);
+});
+
+test('WebHID filters accept composite and legacy PIDs via vendor usage collection', async () => {
+  assert.deepEqual(
+    HID_DEVICE_FILTERS.map((f) => [f.vendorId, f.productId, f.usagePage, f.usage]),
+    [
+      [0xcafe, 0x5285, 0xff00, 1],
+      [0xcafe, 0x5284, 0xff00, 1],
+    ],
+  );
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    for (const pid of [0x5285, 0x5284]) {
+      let requested = null;
+      const host = new HitboxHID();
+      Object.defineProperty(host, 'device', {
+        configurable: true,
+        get: () => host._device,
+        set: (d) => { host._device = d; },
+      });
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        writable: true,
+        value: {
+          hid: {
+            async requestDevice(options) {
+              requested = options.filters;
+              return {
+                opened: false,
+                pid,
+                async open() { this.opened = true; },
+                async close() { this.opened = false; },
+                addEventListener() {},
+                removeEventListener() {},
+                async sendReport(id, frame) {
+                  assert.equal(id, 0);
+                  assert.equal(frame.length, 64);
+                  const out = new Uint8Array(64), v = new DataView(out.buffer);
+                  out.set([frame[0] | 128, frame[1]]);
+                  if (frame[0] === 1) {
+                    out[4] = 33;
+                    out[6 + 3] = 1;
+                    out[6 + 11] = 1;
+                    out[6 + 15] = 16;
+                  } else throw Error('unexpected');
+                  host.input({ reportId: 0, data: v });
+                },
+              };
+            },
+          },
+        },
+      });
+      // Exercise the real connect() filter/chooser/open/refresh path.
+      assert.equal(await host.connect(), true);
+      assert.ok(
+        requested.some(
+          (f) => f.vendorId === 0xcafe && f.productId === pid && f.usagePage === 0xff00 && f.usage === 1,
+        ),
+      );
+      assert.equal(host.device.pid, pid);
+      assert.equal(host.info.length, 33);
+      await host.disconnect();
+      assert.equal(host.device, null);
+    }
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'navigator', previous);
+    else delete globalThis.navigator;
+  }
 });
 
 function telemetryBytes(overrides = {}) {

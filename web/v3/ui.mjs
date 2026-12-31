@@ -802,7 +802,8 @@ function energy(){
  return `<div class="panel block" style="margin-bottom:16px"><h2>连接偏好</h2>
  <div class="grid hint">${field('接入 USB 时',select('route',[['auto','有数据优先有线，只有供电继续无线'],['charge','只充电，继续使用无线'],['manage','进入维护，暂停游戏']],state.route,'连接偏好'))}
  ${field('无操作时进入深睡眠',select('sleep',sleepOptions(),state.sleep,'休眠时间'))}</div>
- <div class="hint">${note('连接偏好仅作为本地预览保存，v1 本体不保存；休眠时间会写入配置页 deep_sleep_min。')}</div></div>
+ <div class="hint">${note('连接偏好仅作为本地预览保存，v1 本体不保存；休眠时间会写入配置页 deep_sleep_min。')}</div>
+ <div class="hint">${note('USB 有线模式同时提供独立标准 HID 游戏手柄（Windows joy.cpl 的 Generic HID），与 WebHID 配置接口隔离；方向帽 + 19 按钮覆盖 A1–A14/F1–F5，沿用当前配置、消抖、层、赛事锁与回中 SOCD。新版复合设备使用 CAFE:5285，本页仍兼容旧 CAFE:5284。')}</div></div>
  <div class="grid"><div class="panel block columns"><div class="spread"><h2>本体电池</h2><span class="chip">${device.connected?'设备遥测':'未连接'}</span></div><div id="reading"></div>
  <div id="telemetryNote"></div>
  </div><div class="panel block columns"><h2>估算设置</h2>
