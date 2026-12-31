@@ -217,12 +217,13 @@ static void test_gamepad_mapping_socd_lock(void)
             assert(game_button(r, j) == (j == 14 + i));
     }
     // All 23 logical actions are covered: 4 directions on hat + 19 buttons.
-    wired_gamepad_report(0x7ffffu, false, r);
+    wired_gamepad_report(0x7fffffu, false, r);
     assert((r[5] & 0x0F) == WIRED_GAMEPAD_HAT_NULL);
     assert(r[2] == 0xff && r[3] == 0xff && (r[4] & 0x07) == 0x07);
-    // Tournament lock clears F1..F5 (system function buttons).
-    wired_gamepad_report(0x7ffffu, true, r);
-    assert(r[2] == 0xff && r[3] == 0xff && r[4] == 0x00);
+    // Tournament lock clears F1..F5 (system function buttons): only A1..A14
+    // remain (14 bits => bytes 2..3 with byte 3 low 6 bits).
+    wired_gamepad_report(0x7fffffu, true, r);
+    assert(r[2] == 0xff && r[3] == 0x3f && r[4] == 0x00);
     wired_gamepad_report((1u << 18) | (1u << 4), true, r);
     assert(r[2] == 0x01 && r[3] == 0 && r[4] == 0);
 }
@@ -237,7 +238,7 @@ static uint32_t feed_game_layer(layer_state_t *layer, hb_keys_t *keys, const tx_
 static void test_layer_layer_lock_semantics_feed_gamepad(void)
 {
     tx_board_t b = {0};
-    b.normal_mask = 0x7ffffu;
+    b.normal_mask = 0x7fffffu;
     for (unsigned i = 0; i < KEY_COUNT; ++i) b.layer[i] = UNMAPPED;
     b.layer[4] = OPTIONS; // key A1 becomes F1 on SPECIAL layer
 
