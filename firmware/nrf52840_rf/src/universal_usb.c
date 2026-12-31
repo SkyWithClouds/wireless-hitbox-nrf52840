@@ -90,10 +90,12 @@ void universal_usb_power_irq(void)
 void universal_usb_irq(void){tud_int_handler(0);}
 uint32_t tusb_time_millis_api(void){return (NRF_RTC2->COUNTER*125u)>>12;}
 
-void universal_usb_snapshot(uint32_t keys,uint8_t selector,uint8_t battery)
+void universal_usb_snapshot(uint32_t keys,uint8_t selector,uint8_t battery,const telemetry_t *telemetry)
 {
     live.keys=keys;live.selector=selector;live.battery=battery;
     live.p0=NRF_P0->IN;live.p1=(uint16_t)NRF_P1->IN;
+    if(telemetry)live.telemetry=*telemetry;
+    else live.telemetry=(telemetry_t){0};
 }
 
 void tud_hid_set_report_cb(uint8_t instance,uint8_t report_id,hid_report_type_t report_type,

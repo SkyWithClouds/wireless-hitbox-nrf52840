@@ -161,9 +161,11 @@ static void cancel_game_burst(void)
 static void configure_usb(void)
 {
     static hb_keys_t keys;
+    static telemetry_t telemetry;
     uint8_t battery=0;
-    uint32_t measured=0;
-    bool reload=true,valid=false;
+    uint32_t measured=0,sampled=0;
+    uint16_t sample_seq=0;
+    bool sample_valid=false,have_sample=false,reload=true,valid=false;
     network_load();
     __enable_irq();
     while(universal_usb_present()){
@@ -177,15 +179,61 @@ static void configure_usb(void)
             NRF_RTC2->TASKS_START=1;
             keys=(hb_keys_t){0};
             measured=now_us()-5000000u;
+            sampled=0;sample_seq=0;sample_valid=false;have_sample=false;battery=0;
+            telemetry=(telemetry_t){0};
+            telemetry.percent=TELEMETRY_PERCENT_INVALID;
+            telemetry.age_ms=TELEMETRY_AGE_UNKNOWN;
         }
         uint32_t now=now_us(),stable=0;
         enum tx_mode mode=UNCERTAIN;
+        bool usb_present=universal_usb_present();
         if(valid){
             stable=hb_sample_for(&keys,board_keys(),now,tx_board.debounce_ms*1000u);
             mode=board_sample_mode();
-            if(now-measured>=5000000u){board_battery(&battery);measured=now;}
+            if(now-measured>=5000000u){
+                board_battery_sample_t sample;
+                bool ok=board_battery_measure(&sample);
+                sample_seq++;
+                sampled=now;
+                have_sample=true;
+                sample_valid=ok;
+                telemetry.seq=sample_seq;
+                telemetry.raw_mv=telemetry.mv=0;
+                telemetry.source=TELEMETRY_SOURCE_NONE;
+                if(ok){
+                    battery=sample.percent;
+                    telemetry.raw_mv=sample.raw_mv;
+                    telemetry.mv=sample.mv>0xffffu?0xffffu:(uint16_t)sample.mv;
+                    telemetry.source=sample.source==BATTERY_SRC_INTERNAL_VDDH?
+                        TELEMETRY_SOURCE_INTERNAL_VDDH:TELEMETRY_SOURCE_EXTERNAL_AIN;
+                }
+                measured=now;
+            }
         }
-        universal_usb_snapshot(stable,mode,battery);
+        uint8_t caps=TELEMETRY_CAP_MV|TELEMETRY_CAP_AGE|TELEMETRY_CAP_USB|TELEMETRY_CAP_CONFIG_WRITE;
+        if(valid)caps|=tx_board.battery==INTERNAL_VDDH?TELEMETRY_CAP_RAIL_SOURCE:TELEMETRY_CAP_CELL_SOURCE;
+        telemetry.caps=caps;
+        telemetry.usb_present=usb_present?1:0;
+        uint32_t age=have_sample?(now-sampled)/1000u:TELEMETRY_AGE_UNKNOWN;
+        telemetry.age_ms=age;
+        telemetry.validity=0;
+        telemetry.percent=TELEMETRY_PERCENT_INVALID;
+        if(sample_valid){
+            if(age<=TELEMETRY_FRESH_MS)telemetry.validity|=TELEMETRY_VALID_FRESH;
+            telemetry.validity|=TELEMETRY_VALID_SAMPLE;
+            // Internal VDDH/5 follows the USB supply rail when VBUS is present,
+            // so it must never be reported or estimated as a battery cell.
+            bool cell=telemetry.source==TELEMETRY_SOURCE_EXTERNAL_AIN ||
+                (telemetry.source==TELEMETRY_SOURCE_INTERNAL_VDDH && !usb_present);
+            if(cell){
+                telemetry.validity|=TELEMETRY_VALID_CELL;
+                if(telemetry.validity&TELEMETRY_VALID_FRESH){
+                    telemetry.validity|=TELEMETRY_VALID_ESTIMATE;
+                    telemetry.percent=battery;
+                }
+            }
+        }
+        universal_usb_snapshot(stable,mode,battery,&telemetry);
         universal_usb_service();
         reload=universal_cfg_take_apply_pending();
     }

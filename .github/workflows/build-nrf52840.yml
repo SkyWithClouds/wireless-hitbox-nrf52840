@@ -2,7 +2,7 @@ name: Build and Test nrf52840
 
 on:
   push:
-    branches: [main, 'feat/universal-webhid-config', 'feat/configurator-ui']
+    branches: [main, 'feat/universal-webhid-config', 'feat/configurator-ui', 'feat/hitbox-v3']
     tags: ['v*']
   pull_request:
     branches: [main, 'feat/universal-webhid-config']

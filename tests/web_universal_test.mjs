@@ -89,7 +89,7 @@ test('duplicate GPIO and illegal AIN assignments are rejected with field paths',
 });
 
 import { decodeProfile } from '../web/schema.mjs';
-import { HitboxHID } from '../web/webhid.mjs';
+import { HitboxHID, parseTelemetry, TELEMETRY_LENGTH } from '../web/webhid.mjs';
 import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 for (const [i, name] of ['20cm_nrf', 'promicro'].entries()) {
@@ -234,7 +234,7 @@ test('WebHID host validates sequence, report ID, lengths, generation and changed
 });
 
 import { spawn } from 'node:child_process';
-test('production JS host against compiled C HID commands 01 through 07', async () => {
+test('production JS host against compiled C HID commands 01 through 08', async () => {
   const child = spawn(resolve(root, 'build/journal_test'), ['--hid']);
   const host = new HitboxHID();
   child.stdout.on('data', (buffer) => {
@@ -254,7 +254,30 @@ test('production JS host against compiled C HID commands 01 through 07', async (
     await assert.rejects(host.command(3, Uint8Array.of(2), 4), /设备忙/);
     await assert.rejects(host.command(5, Uint8Array.of(0, 0, 0, 0)), /长度/);
     await assert.rejects(host.command(6, Uint8Array.of(1)), /长度/);
-    await assert.rejects(host.command(8), /未知命令/);
+    await assert.rejects(host.command(9), /未知命令/);
+    await assert.rejects(host.command(8, Uint8Array.of(0), TELEMETRY_LENGTH), /长度/);
+    const telemetry = await host.telemetry();
+    assert.equal(host.telemetrySupported, true);
+    assert.equal(telemetry.version, 1);
+    assert.deepEqual(telemetry.capabilities, {
+      mv: true,
+      age: true,
+      usb: true,
+      cellSource: true,
+      railSource: false,
+      configWrite: true,
+    });
+    assert.equal(telemetry.valid, true);
+    assert.equal(telemetry.fresh, true);
+    assert.equal(telemetry.cell, true);
+    assert.equal(telemetry.estimateValid, true);
+    assert.equal(telemetry.source, 'external_ain');
+    assert.equal(telemetry.usbPresent, true);
+    assert.equal(telemetry.rawMv, 1905);
+    assert.equal(telemetry.mv, 3810);
+    assert.equal(telemetry.percent, 65);
+    assert.equal(telemetry.sampleSeq, 7);
+    assert.equal(telemetry.ageMs, 1234);
     const monitor = await host.monitor(true);
     assert.equal(monitor[2], 4);
     assert.equal(monitor[11], 87);
@@ -278,4 +301,70 @@ test('production JS host against compiled C HID commands 01 through 07', async (
     child.stdin.end();
     child.kill();
   }
+});
+
+test('telemetry parser decodes versioned voltage, validity, source and age', () => {
+  const bytes = new Uint8Array(TELEMETRY_LENGTH);
+  bytes.set([1, 0x3f, 0x0f, 1, 1, 0xff]);
+  const v = new DataView(bytes.buffer);
+  v.setUint16(6, 1012, true);
+  v.setUint16(8, 5060, true);
+  v.setUint16(10, 12, true);
+  v.setUint32(12, 0xffffffff, true);
+  assert.deepEqual(parseTelemetry(bytes), {
+    version: 1,
+    capabilities: { mv: true, age: true, usb: true, cellSource: true, railSource: true, configWrite: true },
+    valid: true,
+    fresh: true,
+    cell: true,
+    estimateValid: true,
+    source: 'internal_vddh',
+    usbPresent: true,
+    rawMv: 1012,
+    mv: 5060,
+    percent: null,
+    sampleSeq: 12,
+    ageMs: null,
+  });
+  bytes[3] = 0;
+  assert.equal(parseTelemetry(bytes).source, 'none');
+  bytes[3] = 2;
+  bytes[5] = 0;
+  const cell = parseTelemetry(bytes);
+  assert.equal(cell.source, 'external_ain');
+  assert.equal(cell.percent, 0);
+  for (const mutate of [
+    (b) => (b[0] = 2),
+    (b) => (b[3] = 3),
+    (b) => (b[4] = 2),
+    (b) => (b[5] = 101),
+  ]) {
+    const bad = new Uint8Array(bytes);
+    mutate(bad);
+    assert.throws(() => parseTelemetry(bad));
+  }
+  assert.throws(() => parseTelemetry(new Uint8Array(TELEMETRY_LENGTH - 1)), /长度/);
+});
+
+test('telemetry returns null on legacy firmware and keeps old commands working', async () => {
+  const host = new HitboxHID();
+  host.device = {
+    opened: true,
+    async sendReport(id, b) {
+      const out = new Uint8Array(64),
+        v = new DataView(out.buffer);
+      out.set([b[0] | 128, b[1]]);
+      if (b[0] === 8) out[2] = 5;
+      else if (b[0] === 4) {
+        out[4] = 12;
+        out[6 + 11] = 65;
+      } else throw Error('unexpected');
+      host.input({ reportId: 0, data: v });
+    },
+  };
+  assert.equal(await host.telemetry(), null);
+  assert.equal(host.telemetrySupported, false);
+  const monitor = await host.monitor(false);
+  assert.equal(monitor.length, 12);
+  assert.equal(monitor[11], 65);
 });

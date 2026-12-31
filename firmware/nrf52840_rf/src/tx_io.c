@@ -155,12 +155,24 @@ enum tx_mode board_sample_mode(void)
     if(switches&1)return LOCKED;
     return switches&2?SPECIAL:NORMAL;
 }
-bool board_battery(uint8_t *percent)
+bool board_battery_measure(board_battery_sample_t *sample)
 {
     bool internal=tx_board.battery==INTERNAL_VDDH;
+    sample->raw_mv=0;sample->mv=0;sample->percent=0;sample->source=BATTERY_SRC_NONE;
+    if(!internal && (tx_board.battery_pin==PIN_NONE || !tx_board.divider_den))return false;
     unsigned channel=internal?SAADC_CH_PSELP_PSELP_VDDHDIV5:1u+ain_index(tx_board.battery_pin);
     int mv=adc_mv(channel);
     if(mv<0)return false;
-    *percent=battery_percent_mv(internal?(unsigned)mv*5:(unsigned)mv*tx_board.divider_num/tx_board.divider_den);
+    sample->source=internal?BATTERY_SRC_INTERNAL_VDDH:BATTERY_SRC_EXTERNAL_AIN;
+    sample->raw_mv=(uint16_t)mv;
+    sample->mv=internal?(uint32_t)mv*5u:(uint32_t)mv*tx_board.divider_num/tx_board.divider_den;
+    sample->percent=battery_percent_mv((int32_t)sample->mv);
+    return true;
+}
+bool board_battery(uint8_t *percent)
+{
+    board_battery_sample_t sample;
+    if(!board_battery_measure(&sample))return false;
+    *percent=sample.percent;
     return true;
 }

@@ -76,6 +76,21 @@ void hid_request(const uint8_t *request,uint16_t size,const monitor_t *live)
         memcpy(out,&game_network,8);put32(out+8,network_generation());
         send_response(cmd,seq,ST_OK,out,12);
         break;
+    case 0x08:{
+        if(len){send_response(cmd,seq,ST_ERR_LEN,NULL,0);break;}
+        const telemetry_t *t=&live->telemetry;
+        out[n++]=TELEMETRY_VERSION;
+        out[n++]=t->caps;
+        out[n++]=t->validity;
+        out[n++]=t->source;
+        out[n++]=t->usb_present?1:0;
+        out[n++]=t->percent;
+        put16(out+n,t->raw_mv);n+=2;
+        put16(out+n,t->mv);n+=2;
+        put16(out+n,t->seq);n+=2;
+        put32(out+n,t->age_ms);n+=4;
+        send_response(cmd,seq,ST_OK,out,n);break;
+    }
     default:send_response(cmd,seq,ST_ERR_CMD,NULL,0);break;
     }
 }

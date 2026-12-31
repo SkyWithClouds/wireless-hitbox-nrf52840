@@ -40,7 +40,14 @@ int main(int argc,char **argv)
 {
     if(argc==2 && !strcmp(argv[1],"--hid")){
         static uint8_t frame[64];
-        monitor_t live={.reset=1ull<<18,.keys=1<<18,.p0=0xffffffff,.p1=65535,.battery=87};
+        monitor_t live={.reset=1ull<<18,.keys=1<<18,.p0=0xffffffff,.p1=65535,.battery=87,
+            .telemetry={
+                .caps=TELEMETRY_CAP_MV|TELEMETRY_CAP_AGE|TELEMETRY_CAP_USB|
+                      TELEMETRY_CAP_CELL_SOURCE|TELEMETRY_CAP_CONFIG_WRITE,
+                .validity=TELEMETRY_VALID_SAMPLE|TELEMETRY_VALID_FRESH|
+                          TELEMETRY_VALID_CELL|TELEMETRY_VALID_ESTIMATE,
+                .source=TELEMETRY_SOURCE_EXTERNAL_AIN,.usb_present=1,.percent=65,
+                .raw_mv=1905,.mv=3810,.seq=7,.age_ms=1234}};
         budget=100000;
         game_network=network_default;
         assert(!universal_cfg_load());

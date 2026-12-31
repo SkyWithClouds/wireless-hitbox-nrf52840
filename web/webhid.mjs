@@ -10,11 +10,49 @@ const statuses = [
   '未知命令',
   '设备忙',
 ];
+export const TELEMETRY_LENGTH = 16;
+const telemetrySources = ['none', 'internal_vddh', 'external_ain'];
+export function parseTelemetry(bytes) {
+  if (!bytes || bytes.length !== TELEMETRY_LENGTH) throw Error('遥测长度错误');
+  if (bytes[0] !== 1) throw Error('固件遥测版本不兼容');
+  const source = telemetrySources[bytes[3]];
+  if (!source) throw Error('遥测来源无效');
+  if (bytes[4] > 1) throw Error('遥测供电状态无效');
+  const percent = bytes[5];
+  if (percent !== 0xff && percent > 100) throw Error('遥测电量越界');
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+    caps = bytes[1],
+    validity = bytes[2],
+    age = v.getUint32(12, true);
+  return {
+    version: 1,
+    capabilities: {
+      mv: !!(caps & 1),
+      age: !!(caps & 2),
+      usb: !!(caps & 4),
+      cellSource: !!(caps & 8),
+      railSource: !!(caps & 16),
+      configWrite: !!(caps & 32),
+    },
+    valid: !!(validity & 1),
+    fresh: !!(validity & 2),
+    cell: !!(validity & 4),
+    estimateValid: !!(validity & 8),
+    source,
+    usbPresent: bytes[4] === 1,
+    rawMv: v.getUint16(6, true),
+    mv: v.getUint16(8, true),
+    percent: percent === 0xff ? null : percent,
+    sampleSeq: v.getUint16(10, true),
+    ageMs: age === 0xffffffff ? null : age,
+  };
+}
 export class HitboxHID {
   device = null;
   seq = 0;
   pending = null;
   info = null;
+  telemetrySupported = null;
   async connect() {
     if (!navigator.hid) throw Error('WebHID 需要支持该功能的 Chrome 或 Edge 安全上下文');
     const devices = await navigator.hid.requestDevice({
@@ -119,6 +157,19 @@ export class HitboxHID {
   monitor(enable) {
     return this.command(4, Uint8Array.of(enable ? 1 : 0), 12);
   }
+  async telemetry() {
+    try {
+      const reading = parseTelemetry(await this.command(8, undefined, TELEMETRY_LENGTH));
+      this.telemetrySupported = true;
+      return reading;
+    } catch (error) {
+      if (error.message === statuses[5]) {
+        this.telemetrySupported = false;
+        return null;
+      }
+      throw error;
+    }
+  }
   radioRead() {
     return this.command(7, Uint8Array.of(0), 12);
   }
@@ -146,6 +197,7 @@ export class HitboxHID {
     this.pending?.reject(Error('设备断开'));
     const d = this.device;
     this.device = this.info = null;
+    this.telemetrySupported = null;
     d?.removeEventListener('inputreport', this.input);
     if (d?.opened) await d.close();
   }
