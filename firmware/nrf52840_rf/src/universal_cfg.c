@@ -51,6 +51,22 @@ void universal_hw_from_tx(universal_hw_cfg_t *d, const tx_board_t *s,
     d->socd_mode = socd;
     d->debounce_ms = debounce;
     d->deep_sleep_min = deep_sleep;
+    uint32_t masks[KEY_COUNT];
+    bool extend = s->xinput;
+    for (unsigned i = 0; i < KEY_COUNT; ++i) {
+        bool assigned = s->keys[i] != PIN_NONE && (s->normal_mask & (1u << i));
+        uint32_t identity = assigned ? (1u << i) : 0u;
+        uint32_t mask = s->outputs_mapped && assigned
+            ? (s->outputs[i] & CONFIG_OUTPUT_ACTION_MASK) : identity;
+        masks[i] = mask;
+        if (mask != identity) extend = true;
+    }
+    if (extend) {
+        d->ext_magic = CONFIG_EXT_MAGIC;
+        d->ext_version = CONFIG_EXT_VERSION;
+        d->usb_mode = s->xinput ? CONFIG_USB_MODE_XINPUT : CONFIG_USB_MODE_HID;
+        for (unsigned i = 0; i < KEY_COUNT; ++i) d->output_masks[i] = masks[i];
+    }
 }
 
 bool universal_hw_to_tx(const universal_hw_cfg_t *s, tx_board_t *d)
@@ -84,6 +100,17 @@ bool universal_hw_to_tx(const universal_hw_cfg_t *s, tx_board_t *d)
     d->battery_pin = s->battery_pin;
     d->divider_num = s->battery_div_num;
     d->divider_den = s->battery_div_den;
+    bool ext = s->ext_magic == CONFIG_EXT_MAGIC &&
+               s->ext_version == CONFIG_EXT_VERSION &&
+               s->ext_reserved == 0 &&
+               s->usb_mode <= CONFIG_USB_MODE_XINPUT;
+    d->outputs_mapped = ext;
+    d->xinput = ext && s->usb_mode == CONFIG_USB_MODE_XINPUT;
+    for (unsigned i = 0; i < KEY_COUNT; ++i) {
+        if (ext) d->outputs[i] = s->output_masks[i] & CONFIG_OUTPUT_ACTION_MASK;
+        else if (s->keys[i] != PIN_NONE && (s->normal_mask & (1u << i)))
+            d->outputs[i] = 1u << i;
+    }
 #ifdef TX_UNIVERSAL
     d->rgb_max_ma = s->rgb_max_ma;
     d->debounce_ms = s->debounce_ms;
@@ -125,6 +152,26 @@ bool universal_hw_valid(const universal_hw_cfg_t *hw, uint64_t reset_mask,
         return fail(error, cap, "rgb_pixel_bytes must be 3 or 4");
     for (unsigned i = 0; i < sizeof(hw->reserved); ++i)
         if (hw->reserved[i]) return fail(error, cap, "reserved hardware bytes must be zero");
+    bool marked = hw->ext_magic || hw->ext_version || hw->usb_mode || hw->ext_reserved;
+    bool mapped = false;
+    for (unsigned i = 0; i < KEY_COUNT; ++i)
+        if (hw->output_masks[i]) mapped = true;
+    if (!marked) {
+        if (mapped) return fail(error, cap, "hardware extension marker is missing");
+    } else {
+        if (hw->ext_magic != CONFIG_EXT_MAGIC || hw->ext_version != CONFIG_EXT_VERSION)
+            return fail(error, cap, "unsupported hardware extension");
+        if (hw->ext_reserved) return fail(error, cap, "reserved hardware bytes must be zero");
+        if (hw->usb_mode > CONFIG_USB_MODE_XINPUT)
+            return fail(error, cap, "invalid USB output mode");
+        for (unsigned i = 0; i < KEY_COUNT; ++i) {
+            uint32_t mask = hw->output_masks[i];
+            if (mask & ~CONFIG_OUTPUT_ACTION_MASK)
+                return fail(error, cap, "invalid output mapping mask");
+            if (mask && (hw->keys[i] == PIN_NONE || !(hw->normal_mask & (1u << i))))
+                return fail(error, cap, "output mapping on an unassigned slot");
+        }
+    }
     if (error && cap) error[0] = '\0';
     return true;
 }

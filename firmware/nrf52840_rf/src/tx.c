@@ -180,6 +180,7 @@ static void configure_usb(void)
         if(reload){
             board_safe_isolate();
             valid=universal_cfg_load();
+            universal_usb_select_mode(valid && tx_board.xinput);
             // NFC mux changes require a reset. Defer them to battery boot
             // so the initiating host can finish its full readback.
             if(!board_init())valid=false;

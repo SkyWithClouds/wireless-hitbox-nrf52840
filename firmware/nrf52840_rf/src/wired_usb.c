@@ -14,7 +14,7 @@ const uint8_t wired_device_desc[] = {
     64,                       // bMaxPacketSize0
     0xFE, 0xCA,               // idVendor 0xCafe
     0x85, 0x52,               // idProduct 0x5285 (composite: vendor + gamepad)
-    0x01, 0x02,               // bcdDevice 2.01: timed attach after UF2
+    0x00, 0x03,               // bcdDevice 3.00
     1, 2, 3,                  // manufacturer/product/serial string indexes
     1                         // bNumConfigurations
 };
@@ -273,5 +273,45 @@ void wired_telemetry_finalize(telemetry_t *t, uint8_t battery, bool config_valid
                 t->percent=battery;
             }
         }
+    }
+}
+
+// Interface 0 uses Microsoft's wired controller class. Interface 1 is the
+// only HID instance in this configuration and carries the configuration API.
+const uint8_t xusb_device_desc[18]={
+    18,1,0,2,0,0,0,64,0xfe,0xca,0x86,0x52,0,3,1,2,3,1
+};
+const uint8_t xusb_config_desc[81]={
+    9,2,81,0,2,1,0,0x80,50,
+    9,4,0,0,2,0xff,0x5d,1,0,
+    17,0x21,0,1,1,0x25,0x81,20,0,0,0,0,0x13,1,8,0,0,
+    7,5,0x81,3,32,0,1,
+    7,5,0x01,3,32,0,8,
+    9,4,1,0,2,3,0,0,4,
+    9,0x21,0x11,1,0,1,0x22,sizeof(wired_vendor_report_desc),0,
+    7,5,0x82,3,64,0,1,
+    7,5,0x02,3,64,0,1
+};
+// MS OS 1.0 Extended Compat ID: only the first interface uses xusb22.sys.
+const uint8_t xusb_compat_id[40]={
+    40,0,0,0,0,1,4,0,1,0,0,0,0,0,0,0,
+    0,1,'X','U','S','B','1','0',0,0
+};
+
+void xusb_report(const uint8_t pad[WIRED_GAMEPAD_REPORT_LEN], uint8_t out[XUSB_REPORT_LEN])
+{
+    // Use the same post-SOCD, post-lock snapshot as HID. Button 1 is A1.
+    static const uint8_t dpad[]={1,9,8,10,2,6,4,5};
+    unsigned hat=pad[5]&15u;
+    uint32_t b=pad[2]|((uint32_t)pad[3]<<8)|((uint32_t)pad[4]<<16);
+    memset(out,0,XUSB_REPORT_LEN);
+    out[1]=XUSB_REPORT_LEN;
+    out[2]=(hat<8?dpad[hat]:0) | ((b>>10)&0x30) | ((b>>2)&0xc0);
+    out[3]=((b&15)<<4) | ((b>>4)&3) | ((b>>14)&4);
+    out[4]=(b&(1u<<6))?255:0;
+    out[5]=(b&(1u<<7))?255:0;
+    for(unsigned axis=0;axis<4;axis++)if(b&(1u<<(10+axis))){
+        out[6+2*axis]=0xff;
+        out[7+2*axis]=0x7f;
     }
 }

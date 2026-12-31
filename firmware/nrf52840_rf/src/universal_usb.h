@@ -16,3 +16,5 @@ void universal_usb_gamepad_set(const uint8_t report[WIRED_GAMEPAD_REPORT_LEN]);
 void universal_usb_gamepad_neutral(void);
 void universal_usb_power_irq(void);
 void universal_usb_irq(void);
+
+void universal_usb_select_mode(bool xinput);

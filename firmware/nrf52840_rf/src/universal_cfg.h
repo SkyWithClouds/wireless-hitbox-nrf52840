@@ -11,6 +11,11 @@
 #define CONFIG_HW_LEN 256u
 #define CONFIG_LAYOUT_MAX 3808u
 #define CONFIG_PAYLOAD_OFFSET 32u
+#define CONFIG_EXT_MAGIC 0x58u
+#define CONFIG_EXT_VERSION 1u
+#define CONFIG_USB_MODE_HID 0u
+#define CONFIG_USB_MODE_XINPUT 1u
+#define CONFIG_OUTPUT_ACTION_MASK UINT32_C(0x7fffff)
 
 typedef struct {
     uint32_t magic;
@@ -42,7 +47,12 @@ typedef struct {
     uint16_t normal_max_mv, special_min_mv, special_max_mv;
     uint16_t lock_min_mv, valid_max_mv, battery_div_num, battery_div_den;
     uint8_t debounce_ms, deep_sleep_min;
-    uint8_t reserved[172];
+    uint8_t ext_magic; // 0x54: 0x58 marks the output-map/usb-mode extension
+    uint8_t ext_version; // 0x55: 1
+    uint8_t usb_mode; // 0x56: 0=HID, 1=XInput
+    uint8_t ext_reserved; // 0x57: must be zero
+    uint32_t output_masks[KEY_COUNT]; // 0x58..0xB3: little-endian logical action masks
+    uint8_t reserved[76]; // 0xB4..0xFF: must be zero
 } universal_hw_cfg_t;
 _Static_assert(sizeof(universal_hw_cfg_t) == CONFIG_HW_LEN, "hardware block must be 256 bytes");
 _Static_assert(offsetof(universal_hw_cfg_t, normal_mask) == 0x30, "normal mask offset");
@@ -53,7 +63,12 @@ _Static_assert(offsetof(universal_hw_cfg_t, sda_pin) == 0x34, "OLED pins offset"
 _Static_assert(offsetof(universal_hw_cfg_t, rgb_pin) == 0x38, "RGB offset");
 _Static_assert(offsetof(universal_hw_cfg_t, extvcc_en_pin) == 0x3c, "EXTVCC offset");
 _Static_assert(offsetof(universal_hw_cfg_t, battery_mode) == 0x41, "battery mode offset");
-_Static_assert(offsetof(universal_hw_cfg_t, reserved) == 0x54, "hardware reserved offset");
+_Static_assert(offsetof(universal_hw_cfg_t, ext_magic) == 0x54, "extension magic offset");
+_Static_assert(offsetof(universal_hw_cfg_t, ext_version) == 0x55, "extension version offset");
+_Static_assert(offsetof(universal_hw_cfg_t, usb_mode) == 0x56, "USB mode offset");
+_Static_assert(offsetof(universal_hw_cfg_t, ext_reserved) == 0x57, "extension reserved offset");
+_Static_assert(offsetof(universal_hw_cfg_t, output_masks) == 0x58, "output masks offset");
+_Static_assert(offsetof(universal_hw_cfg_t, reserved) == 0xB4, "hardware reserved offset");
 
 typedef struct {
     config_hdr_t header;

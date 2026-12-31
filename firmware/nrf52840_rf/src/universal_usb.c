@@ -4,6 +4,7 @@
 #include "universal_cfg_runtime.h"
 #include "network.h"
 #include "tusb.h"
+#include "device/usbd_pvt.h"
 #include "nrf52840.h"
 #include "nrf52840_bitfields.h"
 #include <string.h>
@@ -72,19 +73,96 @@ static void usb_hw_detach_cleanup(void)
     NVIC_ClearPendingIRQ(USBD_IRQn);
 }
 
+static bool xinput_mode, xusb_opened;
+static uint8_t xusb_in[XUSB_REPORT_LEN] __attribute__((aligned(4)));
+static uint8_t xusb_out[32] __attribute__((aligned(4)));
+
+// Freeze the descriptor set before attaching D+. A saved mode change takes
+// effect on the next physical reattach, after configuration readback.
+void universal_usb_select_mode(bool xinput)
+{
+    if(!usb_inited)xinput_mode=xinput;
+}
+
+static void xusb_reset(uint8_t port){(void)port;xusb_opened=false;}
+static void xusb_init(void){xusb_reset(0);}
+static uint16_t xusb_open(uint8_t port,const tusb_desc_interface_t *itf,uint16_t len)
+{
+    const uint8_t *p=(const uint8_t *)itf;
+    if(!xinput_mode || len<40 || itf->bInterfaceNumber!=0 ||
+       itf->bInterfaceClass!=0xff || itf->bInterfaceSubClass!=0x5d ||
+       itf->bInterfaceProtocol!=1)return 0;
+    if(!usbd_edpt_open(port,(const tusb_desc_endpoint_t *)(p+26)) ||
+       !usbd_edpt_open(port,(const tusb_desc_endpoint_t *)(p+33)))return 0;
+    xusb_opened=true;
+    return 40;
+}
+static bool xusb_control(uint8_t port,uint8_t stage,const tusb_control_request_t *req)
+{
+    (void)port;(void)stage;(void)req;
+    return false; // TinyUSB handles standard interface requests.
+}
+static bool xusb_complete(uint8_t port,uint8_t ep,xfer_result_t result,uint32_t count)
+{
+    (void)port;
+    if(ep==0x81){
+        if(result==XFER_RESULT_SUCCESS && count==sizeof(xusb_in))
+            wired_gamepad_tx_completed(&gamepad_tx);
+        else wired_gamepad_tx_failed(&gamepad_tx);
+    }
+    // LED and rumble OUT packets have no physical actuator on this board.
+    return true;
+}
+static const usbd_class_driver_t xusb_driver={
+    .name="XUSB",.init=xusb_init,.reset=xusb_reset,.open=xusb_open,
+    .control_xfer_cb=xusb_control,.xfer_cb=xusb_complete
+};
+usbd_class_driver_t const *usbd_app_driver_get_cb(uint8_t *count)
+{
+    *count=xinput_mode?1:0;
+    return &xusb_driver;
+}
+
+bool tud_vendor_control_xfer_cb(uint8_t port,uint8_t stage,const tusb_control_request_t *r)
+{
+    if(!xinput_mode)return false;
+    if(stage!=CONTROL_STAGE_SETUP)return true;
+    if(r->bmRequestType==0xc0 && r->bRequest==0x20 && r->wIndex==4)
+        return tud_control_xfer(port,r,(void *)xusb_compat_id,sizeof(xusb_compat_id));
+    if(r->bmRequestType!=0xc1 || r->bRequest!=1 || r->wIndex!=0)return false;
+    static const uint8_t caps[20]={0,20,0xff,0xf7,0xff,0xff,0xff,0x7f,0xff,0x7f,
+                                   0xff,0x7f,0xff,0x7f};
+    static const uint8_t motors[8]={0,8};
+    if(r->wValue==0x0100)return tud_control_xfer(port,r,(void *)caps,sizeof(caps));
+    if(r->wValue==0x0000)return tud_control_xfer(port,r,(void *)motors,sizeof(motors));
+    return false;
+}
+
+static void xusb_service(void)
+{
+    if(!xusb_opened || !universal_usb_active())return;
+    if(!usbd_edpt_busy(0,1))usbd_edpt_xfer(0,1,xusb_out,sizeof(xusb_out));
+    if(usbd_edpt_busy(0,0x81))return;
+    xusb_report(gamepad_tx.desired,xusb_in);
+    if(usbd_edpt_xfer(0,0x81,xusb_in,sizeof(xusb_in)))
+        wired_gamepad_tx_submitted(&gamepad_tx);
+}
+
 uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance)
 {
     if(instance==WIRED_ITF_VENDOR)return wired_vendor_report_desc;
     if(instance==WIRED_ITF_GAMEPAD)return wired_gamepad_report_desc;
     return NULL;
 }
-uint8_t const *tud_descriptor_device_cb(void) { return wired_device_desc; }
+uint8_t const *tud_descriptor_device_cb(void) { return xinput_mode?xusb_device_desc:wired_device_desc; }
 uint8_t const *tud_descriptor_configuration_cb(uint8_t index)
-{ (void)index; return wired_config_desc; }
+{ (void)index; return xinput_mode?xusb_config_desc:wired_config_desc; }
 uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
 {
     (void)langid;
     static uint16_t buffer[32];
+    static const uint16_t os_string[]={0x0312,'M','S','F','T','1','0','0',0x20};
+    if(xinput_mode && index==0xee)return os_string;
     if(index>=sizeof(strings)/sizeof(strings[0]))return NULL;
     if(index==0){buffer[0]=(uint16_t)((TUSB_DESC_STRING<<8)|4);buffer[1]=0x0409;return buffer;}
     if(index==3){
@@ -312,6 +390,7 @@ void universal_usb_service(void)
         NRF_POWER->GPREGRET=0x57;
         NVIC_SystemReset();
     }
+    if(xinput_mode){xusb_service();return;}
     if(universal_usb_active() && wired_gamepad_tx_pending(&gamepad_tx) &&
        tud_hid_n_ready(WIRED_ITF_GAMEPAD)){
         if(tud_hid_n_report(WIRED_ITF_GAMEPAD,0,gamepad_tx.desired,WIRED_GAMEPAD_REPORT_LEN))

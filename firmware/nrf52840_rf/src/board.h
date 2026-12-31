@@ -24,6 +24,9 @@ typedef struct {
     unsigned divider_num, divider_den; // external source voltage / pin voltage
     uint32_t normal_mask;
     enum binding layer[KEY_COUNT]; // one action per physical input
+    uint32_t outputs[KEY_COUNT]; // per physical slot logical action bitmask
+    bool outputs_mapped; // true only when the config extension is present
+    bool xinput; // USB output mode: false=HID, true=XInput
 #ifdef TX_UNIVERSAL
     uint8_t rgb_max_ma, debounce_ms, deep_sleep_min;
 #endif

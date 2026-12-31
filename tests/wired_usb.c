@@ -117,7 +117,7 @@ static void test_device_and_config_descriptors(void)
     assert(wired_device_desc[7] == 64);
     assert(u16(wired_device_desc + 8) == WIRED_USB_VID);
     assert(u16(wired_device_desc + 10) == WIRED_USB_PID_COMPOSITE);
-    assert(u16(wired_device_desc + 12) == 0x0201);
+    assert(u16(wired_device_desc + 12) == 0x0300);
     assert(u16(wired_device_desc + 10) != WIRED_USB_PID_LEGACY);
     assert(wired_device_desc[17] == 1);
 
@@ -620,6 +620,31 @@ static void test_telemetry_gating_and_finalize(void)
     assert(!(t.caps & (TELEMETRY_CAP_CELL_SOURCE | TELEMETRY_CAP_RAIL_SOURCE)));
 }
 
+static void test_xusb(void)
+{
+    assert(u16(xusb_device_desc+10)==0x5286);
+    assert(u16(xusb_config_desc+2)==sizeof(xusb_config_desc));
+    assert(xusb_config_desc[4]==2 && xusb_config_desc[14]==0xff);
+    assert(xusb_config_desc[49]==9 && xusb_config_desc[54]==3);
+    assert(xusb_compat_id[16]==0 && !memcmp(xusb_compat_id+18,"XUSB10",6));
+    static const uint16_t buttons[23]={1,2,4,8,0x1000,0x2000,0x4000,0x8000,
+        0x100,0x200,0,0,0x40,0x80,0,0,0,0,0x10,0x20,0x400,0,0};
+    uint8_t pad[6], r[20];
+    for(unsigned i=0;i<23;i++){
+        wired_gamepad_report(1u<<i,false,pad);
+        xusb_report(pad,r);
+        assert(!r[0] && r[1]==20 && u16(r+2)==buttons[i]);
+        assert(r[4]==(i==10?255:0) && r[5]==(i==11?255:0));
+        for(unsigned j=0;j<4;j++)assert(u16(r+6+j*2)==(i==14+j?32767:0));
+    }
+    wired_gamepad_report(15u|(1u<<4)|(1u<<6)|(1u<<20),true,pad);
+    xusb_report(pad,r);
+    assert(u16(r+2)==0x5000);
+    wired_gamepad_report(0,false,pad);
+    xusb_report(pad,r);
+    for(unsigned i=2;i<20;i++)assert(!r[i]);
+}
+
 int main(void)
 {
     test_device_and_config_descriptors();
@@ -630,6 +655,7 @@ int main(void)
     test_gamepad_tx_release_not_lost();
     test_hid_event_isolation_and_session_reset();
     test_usb_boot_state_machine();
+    test_xusb();
     test_telemetry_gating_and_finalize();
     puts("wired_usb: ok");
     return 0;

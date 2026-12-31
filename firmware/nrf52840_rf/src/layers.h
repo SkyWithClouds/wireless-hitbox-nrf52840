@@ -37,7 +37,15 @@ static inline layer_output_t map_layer(layer_state_t *s,const tx_board_t *b,enum
     s->suppressed &= raw|stable|debouncing;
     uint32_t active=stable & ~s->suppressed, rising=active & ~s->previous;
     s->previous=active;
-    if(mode!=SPECIAL){out.buttons=hb_clean(active & b->normal_mask,mode==LOCKED);return out;}
+    if(mode!=SPECIAL){
+        uint32_t normal=active & b->normal_mask,mapped=0;
+        if(b->outputs_mapped){
+            for(unsigned i=0;i<KEY_COUNT;i++)
+                if(normal&(1u<<i))mapped|=b->outputs[i]&UINT32_C(0x7fffff);
+        }else mapped=normal;
+        out.buttons=hb_clean(mapped,mode==LOCKED);
+        return out;
+    }
     for(unsigned i=0;i<KEY_COUNT;i++){
         enum binding a=b->layer[i];
         if(!(active&(1u<<i)) || a==UNMAPPED)continue;

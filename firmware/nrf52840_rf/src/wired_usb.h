@@ -122,3 +122,8 @@ bool wired_telemetry_should_sample(bool usb_active, bool config_valid, bool have
 void wired_telemetry_finalize(telemetry_t *t, uint8_t battery, bool config_valid,
                               bool internal_vddh, bool usb_present, bool sample_valid,
                               bool have_sample, uint32_t age_ms);
+
+// XUSB uses a dedicated PID so Windows never reuses the HID-only binding.
+#define XUSB_REPORT_LEN 20
+extern const uint8_t xusb_device_desc[18], xusb_config_desc[81], xusb_compat_id[40];
+void xusb_report(const uint8_t pad[WIRED_GAMEPAD_REPORT_LEN], uint8_t out[XUSB_REPORT_LEN]);
