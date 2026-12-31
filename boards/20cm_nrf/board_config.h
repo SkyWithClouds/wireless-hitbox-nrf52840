@@ -11,7 +11,7 @@ const tx_board_t tx_board={
         P0(6),  P0(8),  P0(17),         /* bit 18..20: F1/Start(SW3), F2/Select(SW1), F3/Home(SW2) */
         PIN_NONE, PIN_NONE              /* bit 21..22: unused F4/F5 */
     },
-    .lf_xtal=true, .pull=INTERNAL_PULLUP, .normal_mask=0x1cffff,
+    .lf_xtal=false, .pull=INTERNAL_PULLUP, .normal_mask=0x1cffff,
     .sda_pin=PIN_NONE, .scl_pin=PIN_NONE, .panel=SSD1306, .oled_address=0,
     .rgb_pin=PIN_NONE, .led_count=0, .pixel_bytes=3, .extvcc_en_pin=P0(13),
     .selector=NO_SELECTOR, .mode_ain_pin=PIN_NONE, .lock_pin=PIN_NONE, .special_pin=PIN_NONE,

@@ -24,6 +24,15 @@ export function renderBoard(svg, profile, { selected = -1, pressed = 0, select =
     title.textContent = cut.label || '开孔';
     e.append(title);
     svg.append(e);
+    if (cut.label === 'BAT' && cut.w >= 22 && cut.h >= 16) {
+      const battery = make('g',{class:'symbol',transform:'translate(' + (cut.x+cut.w/2) + ' ' + (cut.y+cut.h/2) + ')'});
+      battery.append(make('rect',{x:-5,y:-5,width:10,height:5.5,rx:0.8}),
+        make('path',{d:'M6 -3.5v2 M-3 -3.5v2 M-1 -3.5v2 M1 -3.5v2'}));
+      const text = make('text',{y:5.5,'text-anchor':'middle'});
+      text.textContent = 'BAT';
+      battery.append(text);
+      svg.append(battery);
+    }
   }
   if (profile.layout.oled_box) {
     const o = profile.layout.oled_box;
@@ -57,22 +66,31 @@ export function renderBoard(svg, profile, { selected = -1, pressed = 0, select =
             height: key.h,
             transform: key.rot ? `rotate(${key.rot} ${key.x} ${key.y})` : '',
           });
+    const direction = actions.indexOf(key.action) < 4;
+    g.classList.toggle('direction',direction);
+    const tip = make('title');
+    tip.textContent = [key.id,key.label,key.action,key.gpio].join(' · ');
+    g.append(tip);
+    if (key.shape === 'circle') {
+      g.append(make('circle',{cx:key.x,cy:key.y+0.32,r:key.d/2+0.58,class:'socket'}));
+    } else shape.setAttribute('rx',0.8);
     g.append(shape);
     const inside = key.shape === 'circle' && key.d >= 15;
     const label = make('text', {
       x: key.x,
-      y: inside ? key.y - 1.5 : key.y,
-      style: 'font-size:' + Math.min(4, ((key.d || key.w) * 1.35) / [...key.label].length) + 'px',
+      y: inside ? key.y - 1.4 : key.y,
+      style: 'font-size:' + Math.min(4.6, ((key.d || key.w) * 1.35) / [...key.label].length) + 'px',
       'text-anchor': 'middle',
       'dominant-baseline': 'middle',
     });
-    label.textContent = key.label;
+    const arrows = {U:'↑',D:'↓',L:'←',R:'→'};
+    label.textContent = direction && Object.hasOwn(arrows,key.label) ? arrows[key.label] : key.label;
     g.append(label);
     const extent = key.shape === 'circle' ? key.d : key.h;
     const small = make('text', {
       x: key.x,
       y: inside
-        ? key.y + 4
+        ? key.y + 4.5
         : key.y + extent / 2 + 3 >= height
           ? key.y - extent / 2 - 1
           : key.y + extent / 2 + 3,
@@ -87,6 +105,7 @@ export function renderBoard(svg, profile, { selected = -1, pressed = 0, select =
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         select(index);
+        svg.querySelectorAll('.key')[index]?.focus({preventScroll:true});
       }
     });
     svg.append(g);

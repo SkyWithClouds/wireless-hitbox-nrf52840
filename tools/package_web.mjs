@@ -10,7 +10,7 @@ const presets = {};
 for (const name of ['20cm_nrf.json', 'promicro_17key.json'])
   presets[name] = JSON.parse(await readFile(resolve(root, 'profiles', name), 'utf8'));
 const schema = await readFile(resolve(root, 'schemas/hitbox-profile-v1.schema.json'), 'utf8');
-const modules = ['schema.mjs', 'uf2_pack.mjs', 'svg_view.mjs', 'webhid.mjs', 'app.mjs'];
+const modules = ['schema.mjs', 'uf2_pack.mjs', 'svg_view.mjs', 'webhid.mjs', 'controls.mjs', 'app.mjs'];
 const pieces = [];
 for (const name of modules) {
   let source = await readFile(resolve(root, 'web', name), 'utf8');

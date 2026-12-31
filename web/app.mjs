@@ -1,3 +1,4 @@
+import { initializeControls, readLibrary, storeLibrary } from './controls.mjs';
 import {
   validateProfile,
   encodeHardware,
@@ -28,32 +29,35 @@ const gpioOptions = [
   ...Array.from({ length: 32 }, (_, i) => `P0.${String(i).padStart(2, '0')}`),
   ...Array.from({ length: 16 }, (_, i) => `P1.${String(i).padStart(2, '0')}`),
 ];
+let toastTimer;
 function notify(message) {
+  clearTimeout(toastTimer);
   const t = $('#toast');
+  (document.querySelector('dialog[open]') || document.body).append(t);
   t.textContent = message;
   t.classList.add('show');
-  setTimeout(() => t.classList.remove('show'), 2600);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
 }
 function render() {
   if (!profile) return;
+  trackChanges();
   $('#profile-name').value = profile.meta.name;
   $$('[data-board]').forEach((el) => (el.value = profile.layout.board[el.dataset.board]));
   $('#board-title').textContent = profile.meta.name;
   $('#measure').textContent =
-    `${profile.layout.board.width} × ${profile.layout.board.height} mm　·　R${profile.layout.board.corner_radius}`;
-  $('#key-count').textContent = `${profile.keys.length} KEYS`;
+    `${profile.layout.board.width} × ${profile.layout.board.height} mm`;
+  $('#key-count').textContent = `${profile.keys.length} 键`;
   $('#delete-key').disabled = selected < 0 || profile.keys.length === 1;
   $('#add-key').disabled = profile.keys.length >= 23;
   renderBoard($('#board'), profile, {
     selected,
     pressed,
-    select: (i) => {
-      selected = i;
-      render();
-    },
+    select: selectKey,
   });
   drawEditor();
-  validate();
+  const errors = validate();
+  refreshViews(errors);
+  updateCapture();
 }
 function makeSelect(select, options) {
   select.replaceChildren(
@@ -71,23 +75,27 @@ function drawEditor() {
   fields.hidden = selected < 0;
   if (selected >= 0) {
     const key = profile.keys[selected];
+    $('#cap').textContent = key.label;
+    $('#action-name').textContent = actionTitle(key.action);
+    $('#hid-label').textContent = 'HID Button ' + (1 + actions.indexOf(key.action)) + '  ·  ' + (key.gpio || '未分配');
+    $('#restore').disabled = !originalKey(key) || !keyChanged(key);
     $$('[data-key]').forEach((el) => {
       const name = el.dataset.key;
       el.value = key[name] ?? (name === 'rot' ? 0 : '');
     });
     makeSelect(
       $('[data-key="gpio"]'),
-      gpioOptions.map((x) => [x === 'NONE' ? 'null' : x, x]),
+      pinChoices(),
     );
     $('[data-key="gpio"]').value = key.gpio || 'null';
     makeSelect(
       $('[data-key="action"]'),
-      actions.map((x) => [x, x]),
+      actions.map((x) => [x, actionTitle(x)]),
     );
     $('[data-key="action"]').value = key.action;
     makeSelect(
       $('[data-key="layer"]'),
-      layers.map((x) => [x, x]),
+      layers.map((x) => [x, layerNames[x] || x]),
     );
     $('[data-key="layer"]').value = key.layer || 'UNMAPPED';
     $$('.circle-field').forEach((e) => (e.hidden = key.shape !== 'circle'));
@@ -130,31 +138,61 @@ function drawEditor() {
     )
       makeSelect(
         el,
-        gpioOptions.map((x) => [x === 'NONE' ? 'null' : x, x]),
+        pinChoices(),
       );
     el.value = value;
+    const visible = {
+      gpio: ['lock_pin','special_pin'], analog: ['mode_ain_pin','normal_max_mv','special_min_mv','special_max_mv','lock_min_mv','valid_max_mv'],
+      oled: ['sda','scl','panel','addr'], rgb: ['rgb_count','rgb_pin','rgb_order','rgb_max_ma'],
+      battery: ['battery_pin','divider_num','divider_den'],
+    };
+    const enabled = {gpio:h.selector.mode==='gpio',analog:h.selector.mode==='analog',
+      oled:h.oled.enabled,rgb:h.rgb.enabled,battery:h.battery.mode==='external_ain'};
+    el.closest('label').hidden = Object.entries(visible).some(([k,fields]) => fields.includes(name) && !enabled[k]);
   });
 }
 function validate() {
   const errors = validateProfile(profile, pselResetMask);
   const box = $('#validation-state'),
     list = $('#errors');
-  box.textContent = errors.length ? `⚠ ${errors.length} 项需要修正` : '✓ 配置有效';
-  box.classList.toggle('invalid', errors.length > 0);
-  list.textContent = errors.length
-    ? errors.map((e) => `${e.path}　${e.message}`).join('　·　')
-    : 'GPIO 唯一性、AIN 能力、外设组合和档位阈值均通过检查。';
+  box.textContent = errors.length ? errors.length + ' 项需要修正' : '配置有效';
+  box.classList.toggle('invalid', Boolean(errors.length));
+  $('#save-device').disabled = !hid.device || Boolean(errors.length) || busy;
+  $('#download-uf2').disabled = Boolean(errors.length);
+  list.replaceChildren();
+  if (!errors.length) {
+    const count = profile.keys.filter(k => !k.gpio).length;
+    list.textContent = count ? count + ' 个按键未分配引脚，不会触发输入。' :
+      '引脚无冲突，外设与系统参数检查通过。';
+  }
+  for (const error of errors) {
+    const b = document.createElement('button');
+    b.textContent = friendly(error.path + ' · ' + error.message);
+    b.onclick = () => locateError(error.path);
+    list.append(b);
+  }
+  const size = layoutMetadata(profile).length;
+  $('#capacity').value = size;
+  $('#usage').textContent = '布局空间  ' + size + ' / 3808 B';
   return errors;
 }
-function load(value, quiet = false) {
+function load(value, quiet = false, preset = '') {
   const errors = validateProfile(value);
   if (errors.length) throw Error(errors.map((e) => e.path + ' ' + e.message).join('\n'));
+  if (isDirty() && !confirm('当前修改尚未备份或写入。确定替换当前配置？')) return false;
   profile = value;
-  selected = -1;
+  sourcePreset = preset;
+  reference = clone(value);
+  lastSaved = JSON.stringify(value);
+  historyStack = [];
+  cursor = -1;
+  selected = Math.max(0, profile.keys.findIndex(k => k.action === 'A1'));
   capturing = false;
-  $('#error').textContent = '';
+  $('#error').textContent = $('#search').value = '';
+  $('#filter').value = 'all';
   render();
-  if (!quiet) notify(`已载入 ${profile.meta.name}`);
+  if (!quiet) notify('已载入 ' + profile.meta.name);
+  return true;
 }
 async function fetchPreset(name) {
   if (globalThis.__hitboxPresets?.[name]) return clone(globalThis.__hitboxPresets[name]);
@@ -231,8 +269,10 @@ function stop() {
   monitoring = capturing = false;
   lastRaw = candidate = null;
   pressed = 0;
-  $('#monitor').textContent = '启动按键监控';
+  $('#monitor span').textContent = '启动按键监控';
   $('#live').textContent = '';
+  updateCapture();
+  $$('.low').forEach(el => el.classList.remove('low'));
   $$('.pressed').forEach((el) => el.classList.remove('pressed'));
 }
 async function poll() {
@@ -242,8 +282,10 @@ async function poll() {
     const data = await inFlight;
     if (!monitoring) return;
     const v = new DataView(data.buffer);
+    const before = pressed;
     pressed = v.getUint32(0, true);
     const raw = BigInt(v.getUint32(4, true)) | (BigInt(v.getUint16(8, true)) << 32n);
+    showInputs(raw, pressed & ~before);
     $$('.key').forEach((g) =>
       g.classList.toggle('pressed', Boolean(pressed & (1 << Number(g.dataset.slot)))),
     );
@@ -286,6 +328,7 @@ function deviceAction(id, fn) {
   $('#' + id).onclick = async () => {
     if (busy) return;
     busy = true;
+    $('main').inert = true;
     try {
       if (monitoring) {
         stop();
@@ -298,6 +341,8 @@ function deviceAction(id, fn) {
       notify(e.message);
     } finally {
       busy = false;
+      $('main').inert = false;
+      if (profile) validate();
     }
   };
 }
@@ -305,9 +350,11 @@ function disconnected() {
   stop();
   pselResetMask = 0n;
   connectState(false);
-  $('#connect').textContent = '连接设备';
+  $('#connect span').textContent = '连接设备';
   $('#device-info').textContent = '设备未连接';
-  if (profile) validate();
+  $('#radio-read').textContent = '读取无线参数';
+  $$('.radio-fields input').forEach(el => el.value = '');
+  if (profile) render();
 }
 navigator.hid?.addEventListener('disconnect', (e) => {
   if (e.device === hid.device) {
@@ -321,12 +368,16 @@ deviceAction('connect', async () => {
     disconnected();
     return;
   }
+  const keepLocal = sourcePreset !== '20cm_nrf.json' || cursor > 0;
   if (!(await hid.connect())) return;
   connectState(true);
-  $('#connect').textContent = '断开连接';
+  $('#connect span').textContent = '断开连接';
   showInfo();
   showRadio(await hid.radioRead());
-  if (hid.info[5]) load(decodeProfile(await hid.readConfig()));
+  if (hid.info[5]) {
+    if (keepLocal || isDirty()) notify('已保留当前编辑。可在「设备」中读取板上配置。');
+    else load(decodeProfile(await hid.readConfig()));
+  }
   else notify('安全未配置，请选择或导入配置');
 });
 $('#profile-name').onchange = (e) => {
@@ -348,10 +399,14 @@ $$('[data-board]').forEach(
     }),
 );
 $('#import').onclick = () => $('#file').click();
-$('#file').onchange = (e) => e.target.files[0] && openImport(e.target.files[0]);
+$('#file').onchange = (e) => {
+  if (e.target.files[0]) openImport(e.target.files[0]);
+  e.target.value = '';
+};
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => {
   e.preventDefault();
+  if (busy) return;
   const file = e.dataTransfer.files[0];
   if (file?.name.toLowerCase().endsWith('.json')) openImport(file);
   else if (file?.name.toLowerCase().endsWith('.bin')) importBin(file);
@@ -388,13 +443,15 @@ $('#add-key').onclick = () => {
     action,
     layer: 'UNMAPPED',
   });
-  selected = profile.keys.length - 1;
-  render();
+  capturing = false;
+  selectKey(profile.keys.length - 1);
 };
 $('#delete-key').onclick = () => {
   if (selected < 0) return;
+  if (!confirm('删除按键 ' + profile.keys[selected].label + '？')) return;
   profile.keys.splice(selected, 1);
-  selected = -1;
+  selected = Math.min(selected, profile.keys.length - 1);
+  capturing = false;
   render();
 };
 $('#export').onclick = () => {
@@ -404,6 +461,7 @@ $('#export').onclick = () => {
       new Blob([JSON.stringify(profile, null, 2)], { type: 'application/json' }),
       `${profile.meta.name.replace(/[^\p{L}\p{N}-]+/gu, '_')}.json`,
     );
+    markSaved();
   } catch (e) {
     notify(e.message);
   }
@@ -412,7 +470,7 @@ $$('[data-preset]').forEach(
   (b) =>
     (b.onclick = async () => {
       try {
-        load(await fetchPreset(b.dataset.preset));
+        load(await fetchPreset(b.dataset.preset), false, b.dataset.preset);
       } catch (e) {
         notify(e.message);
       }
@@ -439,7 +497,10 @@ $$('[data-key]').forEach((el) =>
     }
     if (name === 'action') {
       const other = profile.keys.find((x) => x.action === value);
-      if (other) other.action = k.action;
+      if (other && other !== k) {
+        other.action = k.action;
+        notify('已与 ' + other.label + ' 交换动作');
+      }
     }
     k[name] = value;
     render();
@@ -502,13 +563,22 @@ $$('.tab').forEach(
       $$('.tab-body').forEach((x) => (x.hidden = x.id !== `${b.dataset.tab}-editor`));
     }),
 );
-$('#dark').onchange = (e) => document.body.classList.toggle('light', !e.target.checked);
+$('#dark').onclick = () => {
+  const dark = document.body.classList.toggle('dark');
+  try { localStorage.setItem('hitbox.theme', dark ? 'dark' : 'light'); } catch {}
+};
 $('#capture').onclick = () => {
-  if (!hid.device || busy) return notify('请连接空闲设备');
+  if (!hid.device || busy) return notify('请先连接设备');
+  if (capturing) {
+    capturing = false;
+    updateCapture();
+    return;
+  }
   capturing = true;
+  updateCapture();
   lastRaw = candidate = null;
   monitoring = true;
-  $('#monitor').textContent = '停止按键监控';
+  $('#monitor span').textContent = '停止按键监控';
   clearTimeout(timer);
   if (!inFlight) poll();
   notify('请先松开全部按键，再按住一个实体键');
@@ -526,17 +596,19 @@ $('#monitor').onclick = async () => {
     return;
   }
   monitoring = true;
-  $('#monitor').textContent = '停止按键监控';
+  $('#monitor span').textContent = '停止按键监控';
   poll();
 };
 deviceAction('save-device', async () => {
   if (validate().length) throw Error('请先修复配置错误');
   if (!confirm('确认实际接线和电源引脚？使用 P0.09/10 时，电池启动会将 NFC 引脚切换为 GPIO。')) return;
   await hid.writeConfig(configBytes().payload);
+  markSaved();
   notify('Flash 写入及逐字节回读完成');
 });
 deviceAction('read-device', async () => load(decodeProfile(await hid.readConfig())));
 deviceAction('reboot', async () => {
+  if (!confirm('确定重启进入 UF2 引导模式？')) return;
   await hid.rebootUF2();
   notify('正在进入 UF2 Bootloader');
 });
@@ -589,8 +661,289 @@ $('#prompt').onclick = async () => {
   }
   notify('AI 转换提示词已复制');
 };
+
+
+let sourcePreset = '', reference, lastSaved, historyStack = [], cursor = -1;
+const layerNames = {
+  UNMAPPED:'未绑定', OPTIONS:'开始 / Options', SHARE:'选择 / Share',
+  HOME:'主页 / Home', TOUCHPAD:'触摸板', CAPTURE:'截图', PAIR:'无线配对',
+  RGB_TOGGLE:'切换 RGB', OLED_TOGGLE:'切换 OLED',
+};
+const actionNames = {
+  UP:'上',DOWN:'下',LEFT:'左',RIGHT:'右',F1:'Start',F2:'Select',F3:'Home',F4:'Touchpad',F5:'Capture',
+};
+function actionTitle(action) {
+  return actionNames[action] ? action + ' · ' + actionNames[action] : action;
+}
+function isDirty() {
+  return profile && JSON.stringify(profile) !== lastSaved;
+}
+function markSaved() {
+  lastSaved = JSON.stringify(profile);
+  trackChanges();
+}
+function trackChanges() {
+  const json = JSON.stringify(profile);
+  if (historyStack[cursor]?.json !== json) {
+    historyStack.splice(cursor + 1);
+    historyStack.push({json,selected});
+    if (historyStack.length > 80) historyStack.shift();
+    cursor = historyStack.length - 1;
+  }
+  historyStack[cursor].selected = selected;
+  $('#undo').disabled = cursor <= 0;
+  $('#redo').disabled = cursor >= historyStack.length - 1;
+  $('#dirty').textContent = isDirty() ? '有未保存的修改' : '';
+  $$('[data-preset]').forEach(el => el.classList.toggle('current',el.dataset.preset === sourcePreset));
+  $('.profile-row [data-open]').classList.toggle('current', !sourcePreset);
+}
+function travel(step) {
+  const entry = historyStack[cursor + step];
+  if (!entry || busy) return;
+  cursor += step;
+  selected = entry.selected;
+  profile = JSON.parse(entry.json);
+  capturing = false;
+  render();
+}
+$('#undo').onclick = () => travel(-1);
+$('#redo').onclick = () => travel(1);
+window.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && capturing) {
+    capturing = false;
+    updateCapture();
+  }
+  if (!(e.ctrlKey || e.metaKey) || e.target.matches('input,textarea') || $('dialog[open]')) return;
+  const k = e.key.toLowerCase();
+  if (k === 'z' || k === 'y') {
+    e.preventDefault();
+    travel(k === 'y' || e.shiftKey ? 1 : -1);
+  }
+});
+window.addEventListener('beforeunload', e => {
+  if (isDirty()) { e.preventDefault(); e.returnValue = true; }
+});
+function originalKey(key) {
+  return reference.keys.find(k => k.id === key.id);
+}
+function keyChanged(key) {
+  return JSON.stringify(originalKey(key)) !== JSON.stringify(key);
+}
+$('#restore').onclick = () => {
+  const key = profile.keys[selected], original = originalKey(key);
+  if (!original) return;
+  const swapped = profile.keys.find(k => k.action === original.action);
+  if (swapped) swapped.action = key.action;
+  profile.keys[selected] = clone(original);
+  render();
+};
+function updateCapture() {
+  $('#capture span').textContent = capturing ? '取消捕获' : '捕获 GPIO';
+  $('#capture-note').textContent = capturing ? '松开所有按键，再按住要识别的实体键。' :
+    hid.device ? '点击捕获后，按住一个实体键。' : '连接设备后，按下实体键即可识别引脚。';
+}
+function selectKey(index) {
+  capturing = false;
+  selected = (index + profile.keys.length) % profile.keys.length;
+  $('[data-tab=key]').click();
+  render();
+  if (matchMedia('(max-width: 820px)').matches) $('aside').scrollIntoView({block:'nearest'});
+}
+$('#previous').onclick = () => selectKey(selected - 1);
+$('#next').onclick = () => selectKey(selected + 1);
+$('#pins').onchange = e => $('#board').classList.toggle('hide-pins', !e.target.checked);
+$('#derive').onchange = e => {
+  $$('.radio-fields input:not(#radio-base)').forEach(el => el.disabled = e.target.checked);
+};
+function openPage(id) {
+  if (busy) return;
+  $('dialog[open]')?.close();
+  if (['layout','mapping','viewer'].includes(id)) {
+    $$('.view').forEach(el => el.hidden = el.id !== id);
+    $$('[data-view]').forEach(el => el.classList.toggle('active', el.dataset.view === id));
+    if (id !== 'viewer') $('[data-tab=key]').click();
+    render();
+    return;
+  }
+  if (['hardware','device'].includes(id)) {
+    $('[data-tab=' + id + ']').click();
+    $('aside').scrollIntoView({block:'nearest'});
+    return;
+  }
+  if (id === 'profiles') {
+    $('#slot-name').value = profile.meta.name;
+    showSlots();
+  }
+  $('#' + id).showModal();
+}
+$('#board-edit').onclick = () => openPage('dimensions');
+function libraryAction(fn) {
+  try { fn(readLibrary()); }
+  catch (error) { notify('无法访问本地配置，请使用 JSON 备份。' + error.message); }
+}
+function showSlots() {
+  const list = $('#slots');
+  list.replaceChildren();
+  libraryAction(items => {
+    if (!items.length) list.textContent = '暂无本地配置';
+    items.forEach((slot, index) => {
+      const row = document.createElement('div');
+      const open = document.createElement('button'), remove = document.createElement('button');
+      open.textContent = slot.name + ' · ' + slot.profile.keys.length + ' 键';
+      open.onclick = () => {
+        try {
+          if (load(clone(slot.profile))) $('#profiles').close();
+        } catch (error) { notify(error.message); }
+      };
+      remove.textContent = '删除';
+      remove.className = 'danger';
+      remove.onclick = () => libraryAction(current => {
+        if (JSON.stringify(current[index]) !== JSON.stringify(slot)) return showSlots();
+        if (!confirm('删除本地配置「' + slot.name + '」？')) return;
+        current.splice(index, 1);
+        storeLibrary(current);
+        showSlots();
+      });
+      row.append(open, remove);
+      list.append(row);
+    });
+  });
+}
+$('#save-local').onclick = () => libraryAction(items => {
+  const name = $('#slot-name').value.trim();
+  if (!name) return notify('请输入配置名称');
+  if (validate().length) return notify('请先修复配置错误');
+  const index = items.findIndex(item => item.name === name);
+  if (index >= 0 && !confirm('覆盖本地配置「' + name + '」？')) return;
+  items[index < 0 ? items.length : index] = {name, profile};
+  storeLibrary(items);
+  markSaved();
+  showSlots();
+  notify('已保存在当前浏览器');
+});
+function pinOwners() {
+  const h = profile.hardware;
+  const owners = new Map();
+  function add(pin, name) {
+    if (pin) owners.set(pin, [owners.get(pin),name].filter(Boolean).join(' / '));
+  }
+  add('P0.18','RESET');
+  add('P0.13','电源保留');
+  if (h.extvcc_en !== 'P0.13') add(h.extvcc_en,'电源');
+  if (h.lf_xtal) { add('P0.00','XL1'); add('P0.01','XL2'); }
+  for (let i=0;i<48;i++) {
+    if (i !== 18 && (pselResetMask & (1n << BigInt(i)))) add(gpioName(i),'RESET');
+  }
+  add(h.oled.sda,'SDA'); add(h.oled.scl,'SCL'); add(h.rgb.pin,'RGB');
+  add(h.battery.pin,'电池'); add(h.selector.lock_pin,'锁定');
+  add(h.selector.special_pin,'特殊层'); add(h.selector.mode_ain_pin,'模式');
+  profile.keys.forEach(k => add(k.gpio,k.label || k.id));
+  return owners;
+}
+function pinChoices() {
+  const owners = pinOwners();
+  return gpioOptions.map(pin => pin === 'NONE' ? ['null','未分配'] :
+    [pin, pin + (owners.has(pin) ? ' · ' + owners.get(pin) : '')]);
+}
+function friendly(path) {
+  return path.replace(/keys\[(\d+)\]/g, (_,i) => {
+    const k = profile.keys[i];
+    return k ? k.id + ' (' + k.label + ')' : '按键 ' + i;
+  }).replaceAll('.gpio',' 引脚');
+}
+function locateError(path) {
+  const match = /^keys\[(\d+)\](?:\.(\w+))?/.exec(path);
+  if (match) {
+    selectKey(Number(match[1]));
+    const el = $('[data-key="' + (match[2] || 'x') + '"]');
+    if (el?.closest('details')) $('#geometry').open = true;
+    el?.focus();
+  } else if (path.startsWith('hardware')) {
+    openPage('hardware');
+    const field = path.split('.').pop();
+    const alias = {selector:'selector',rgb:'rgb_enabled',count:'rgb_count',max_ma:'rgb_max_ma',
+      pin:path.includes('.rgb.') ? 'rgb_pin':'battery_pin', mode:'selector'};
+    const el = $('[data-hw="' + (alias[field] || field) + '"]');
+    el?.focus();
+  } else openPage('dimensions');
+}
+function refreshViews(errors) {
+  const wrong = new Set(errors.map(e => Number(/^keys\[(\d+)\]/.exec(e.path)?.[1])));
+  $$('.key').forEach((el,i) => el.classList.toggle('wrong',wrong.has(i)));
+  if (!$('#mapping').hidden) drawRows(wrong);
+  if (!$('#viewer').hidden) drawPads();
+}
+function drawRows(wrong) {
+  const query = $('#search').value.trim().toLowerCase(), filter = $('#filter').value;
+  const rows = $('#rows');
+  rows.replaceChildren();
+  const options = pinChoices();
+  profile.keys.forEach((key,i) => {
+    if (![key.id,key.label,key.gpio,key.action].join(' ').toLowerCase().includes(query)) return;
+    if ((filter === 'error' && !wrong.has(i)) || (filter === 'free' && key.gpio) ||
+      (filter === 'changed' && !keyChanged(key))) return;
+    const row = document.createElement('div');
+    row.classList.toggle('wrong',wrong.has(i));
+    row.classList.toggle('selected',i===selected);
+    const button = document.createElement('button');
+    button.textContent = key.label || key.id;
+    button.title = key.id;
+    button.onclick = () => selectKey(i);
+    row.append(button);
+    for (const name of ['gpio','action']) {
+      const field = document.createElement('select');
+      field.setAttribute('aria-label', key.id + ' ' + name);
+      makeSelect(field, name === 'gpio' ? options : actions.map(a => [a,actionTitle(a)]));
+      field.value = key[name] || 'null';
+      field.onchange = () => {
+        selected = i;
+        capturing = false;
+        const editor = $('[data-key=' + name + ']');
+        editor.value = field.value;
+        editor.dispatchEvent(new Event('change'));
+        $('#rows [aria-label="' + CSS.escape(key.id + ' ' + name) + '"]')?.focus({preventScroll:true});
+      };
+      row.append(field);
+    }
+    rows.append(row);
+  });
+  if (!rows.children.length) rows.textContent = '没有匹配的按键';
+}
+$('#filter').onchange = $('#search').oninput = () => refreshViews(validateProfile(profile,pselResetMask));
+function drawPads() {
+  const owners = pinOwners(), pads = $('#pads');
+  pads.replaceChildren();
+  for (let i=0;i<48;i++) {
+    const pin = gpioName(i), pad = document.createElement('button');
+    const label = document.createElement('span');
+    pad.textContent = pin;
+    label.textContent = owners.get(pin) || '—';
+    pad.append(label);
+    const index = profile.keys.findIndex(k => k.gpio === pin);
+    if (index >= 0) pad.onclick = () => selectKey(index);
+    else pad.disabled = true;
+    pads.append(pad);
+  }
+}
+function showInputs(raw, down) {
+  if (!$('#viewer').hidden)
+    $$('#pads button').forEach((el,i) => el.classList.toggle('low', !(raw & (1n << BigInt(i)))));
+  if (!down) return;
+  const log = $('#log');
+  if (!log.children.length) log.textContent = '';
+  actions.forEach((action,i) => {
+    if (!(down & (1<<i))) return;
+    const entry = document.createElement('span');
+    entry.textContent = actionTitle(action) + ' · HID ' + (i+1);
+    log.prepend(entry);
+    while (log.children.length > 12) log.lastChild.remove();
+  });
+}
+$('#clear-log').onclick = () => $('#log').textContent = '等待按键输入';
+initializeControls(openPage);
+try { document.body.classList.toggle('dark',localStorage.getItem('hitbox.theme') === 'dark'); } catch {}
 try {
-  load(await fetchPreset('20cm_nrf.json'), true);
+  load(await fetchPreset('20cm_nrf.json'), true, '20cm_nrf.json');
 } catch (e) {
   $('#error').textContent = e.message;
 }

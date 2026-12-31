@@ -7,7 +7,7 @@
     "notes": "16 Kailh Choc/MX sockets + 3 top-right FN tactile switches (coordinates from layout_spec.json, y_down = -y)"
   },
   "hardware": {
-    "lf_xtal": true,
+    "lf_xtal": false,
     "pull": "internal_pullup",
     "battery": {
       "mode": "internal_vddh",

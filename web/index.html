@@ -3,92 +3,138 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="theme-color" content="#10151d" />
-    <title>Universal Hitbox Configurator</title>
+    <meta name="theme-color" content="#20252c" />
+    <title>Hitbox · nRF52840 配置器</title>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <header class="topbar">
-      <a class="brand" href="#board"
-        ><span class="brand-mark">H</span
-        ><span>HITBOX<span class="brand-sub">UNIVERSAL CONFIGURATOR</span></span></a
-      >
-      <div class="device-state"><i id="status-dot"></i><span id="status-text">设备未连接</span></div>
-      <button class="primary" id="connect">连接设备</button>
-    </header>
-    <main>
-      <section class="hero">
-        <div>
-          <p class="eyebrow">硬件配置工作台 <span>V1 · 本地单文件</span></p>
-          <h1>配置你的无线 Hitbox</h1>
-          <p class="sub">按真实毫米尺寸编辑 PCB 布局、引脚和功能。配置数据保存在设备 Flash 中。</p>
-        </div>
-        <div class="hero-actions">
-          <button id="import">导入 JSON</button><button id="export">导出配置</button
-          ><input hidden id="file" type="file" accept=".json,application/json" />
-        </div>
-      </section>
-      <div class="preset-row">
-        <span>快速载入预设</span
-        ><button data-preset="20cm_nrf.json">20cm nRF <b>19 键 · 200 × 100 mm</b></button
-        ><button data-preset="promicro_17key.json">ProMicro 17 <b>17 键 · Tianren</b></button
-        ><span class="spacer"></span
-        ><label class="switch"><input id="dark" type="checkbox" checked /><span></span>深色主题</label>
-      </div>
-      <div class="workspace">
-        <section class="panel board-panel">
-          <div class="panel-head">
+    <header>
+      <div class="bar container">
+        <button class="brand" data-open="home">
+          <svg width="36" height="30" viewBox="0 0 36 30" fill="none" aria-hidden="true">
+            <path fill="#478aff" d="M11 3h14c5 0 7 4 8 10l2 9c.8 6-5 7-8 4l-5-5h-8l-5 5c-3 3-9 2-8-4l2-9C4 7 6 3 11 3Z"/>
+            <path d="M8 12h8m-4-4v8" stroke="white" stroke-width="3" stroke-linecap="round"/>
+            <g fill="white"><circle cx="23" cy="14" r="2"/><circle cx="27" cy="10" r="2"/></g>
+          </svg>Hitbox <small>nRF52840</small>
+        </button>
+        <nav>
+          <button data-open="home">首页</button>
+          <button data-open="hardware">设置</button>
+          <details class="menu">
+            <summary class="current">配置</summary>
             <div>
-              <span class="eyebrow">BOARD LAYOUT</span>
-              <h2 id="board-title">板卡布局</h2>
-            </div>
-            <div class="board-tools">
-              <button id="add-key">＋ 新增按键</button
-              ><button id="delete-key" class="danger" disabled>删除所选</button>
-              <div class="measure" id="measure">—</div>
-            </div>
-          </div>
-          <details class="dimensions">
-            <summary>编辑名称与板框</summary>
-            <div class="field-grid">
-              <label>板卡名称<input id="profile-name" maxlength="48" /></label>
-              <label>板宽 mm<input data-board="width" type="number" step="0.1" /></label>
-              <label>板高 mm<input data-board="height" type="number" step="0.1" /></label>
-              <label>圆角半径 mm<input data-board="corner_radius" type="number" step="0.1" /></label>
+              <button data-open="layout">按键布局</button>
+              <button data-open="mapping">GPIO 引脚映射</button>
+              <button data-open="viewer">引脚查看器</button>
+              <button data-open="hardware">外设与系统</button>
+              <button data-open="radio">无线配对</button>
             </div>
           </details>
-          <div class="canvas-wrap"><svg id="board" xmlns="http://www.w3.org/2000/svg"></svg></div>
-          <div id="live" aria-live="off"></div>
-          <div class="legend">
-            <span><i class="legend-key"></i>普通按键</span
-            ><span><i class="legend-key active"></i>按下状态</span
-            ><span class="hint">选择按键后可编辑其属性。坐标原点位于左上角，单位 mm。</span>
-          </div>
-        </section>
-        <aside class="panel editor">
-          <div class="panel-head">
+          <details class="menu">
+            <summary>工具</summary>
             <div>
-              <span class="eyebrow">PROPERTIES</span>
-              <h2>配置属性</h2>
+              <button data-open="profiles">配置备份与恢复</button>
+              <button data-open="firmware">离线 UF2 导出</button>
+              <button data-open="device">设备管理</button>
+              <button id="prompt">复制 PCB 转换提示词</button>
             </div>
-            <span class="tag" id="key-count">0 KEYS</span>
+          </details>
+        </nav>
+        <div class="right">
+          <button id="dark" title="切换深浅主题" aria-label="切换深浅主题" data-icon="moon"></button>
+          <span class="status"><i id="status-dot"></i><span id="status-text">设备未连接</span></span>
+          <button class="primary" id="connect" data-icon="usb"><span>连接设备</span></button>
+        </div>
+      </div>
+    </header>
+    <main class="container">
+      <div class="title-row">
+        <h1>GPIO 引脚映射</h1>
+        <div class="toolbar">
+          <div class="group">
+            <button id="undo" title="撤销 Ctrl+Z" aria-label="撤销" data-icon="undo" disabled></button>
+            <button id="redo" title="重做 Ctrl+Y" aria-label="重做" data-icon="redo" disabled></button>
           </div>
+          <button id="import" data-icon="upload">导入</button>
+          <button id="export" data-icon="download">导出 JSON</button>
+          <button id="save-device" class="primary" data-icon="save" disabled>写入设备</button>
+          <input hidden id="file" type="file" accept=".json,application/json" />
+        </div>
+      </div>
+      <div class="profile-row">
+        <button data-preset="20cm_nrf.json">20cm 无线 <span>19 键</span></button>
+        <button data-preset="promicro_17key.json">ProMicro <span>17 键</span></button>
+        <button data-open="profiles" data-icon="folder">我的配置</button>
+        <span id="dirty"></span>
+      </div>
+      <div id="error" role="alert"></div>
+      <section class="workspace">
+        <article class="panel main-panel">
+          <div class="head">
+            <div class="views">
+              <button data-view="layout" class="active" data-icon="layout">布局图</button>
+              <button data-view="mapping" data-icon="list">引脚表</button>
+              <button data-view="viewer" data-icon="chip">引脚查看器</button>
+            </div>
+            <button id="add-key" data-icon="plus">新增按键</button>
+          </div>
+          <div id="layout" class="view">
+            <div class="canvas-wrap"><svg id="board" xmlns="http://www.w3.org/2000/svg"></svg></div>
+            <div class="legend">
+              <span><i></i>普通</span><span><i></i>选中</span><span><i></i>按下</span>
+              <label><input id="pins" type="checkbox" checked />显示 GPIO</label>
+            </div>
+          </div>
+          <div class="view" id="mapping" hidden>
+            <div class="filters">
+              <input id="search" type="search" placeholder="搜索引脚、键名或动作" aria-label="搜索按键" />
+              <select id="filter" aria-label="筛选按键"><option value="all">全部按键</option><option value="error">存在错误</option><option value="free">未分配</option><option value="changed">已修改</option></select>
+            </div>
+            <div id="rows"></div>
+            <p class="note">选择键名编辑属性。选择已占用的动作时，两个按键将自动交换动作。</p>
+          </div>
+          <div class="view" id="viewer" hidden>
+            <h3>GPIO 电平与占用</h3>
+            <p class="note">启动监控后，绿色表示低电平。未分配的引脚也可能有电平变化。</p>
+            <div id="pads"></div>
+            <h3>最近按下 <button id="clear-log">清空</button></h3>
+            <div id="log">等待按键输入</div>
+          </div>
+          <div class="panel-foot">
+            <button id="board-edit" data-icon="edit" title="编辑名称与板框"><span id="board-title"></span></button>
+            <span id="measure"></span><span id="key-count"></span>
+            <button id="monitor" data-icon="pulse" disabled><span>启动按键监控</span></button>
+          </div>
+          <div id="live"></div>
+        </article>
+        <aside class="panel">
           <div class="tabs">
-            <button class="tab active" data-tab="key">按键</button
-            ><button class="tab" data-tab="hardware">外设与系统</button
-            ><button class="tab" data-tab="device">设备</button>
+            <button class="tab active" data-tab="key">按键属性</button>
+            <button class="tab" data-tab="hardware">外设与系统</button>
+            <button class="tab" data-tab="device">设备</button>
           </div>
           <div id="key-editor" class="tab-body">
-            <div class="empty" id="empty">在左侧布局中选择一个按键开始编辑</div>
-            <div id="key-fields" hidden>
+            <div id="empty">选择按键以编辑。</div>
+            <div id="key-fields">
+              <div class="key-heading">
+                <strong id="cap"></strong>
+                <div><b id="action-name"></b><div id="hid-label"></div></div>
+                <div class="group">
+                  <button id="previous" data-icon="left" title="上一个按键" aria-label="上一个按键"></button>
+                  <button id="next" data-icon="right" title="下一个按键" aria-label="下一个按键"></button>
+                </div>
+              </div>
               <div class="field-grid">
-                <label>按键 ID<input data-key="id" /></label
-                ><label>显示文字<input data-key="label" /></label
-                ><label>GPIO<select data-key="gpio"></select></label
-                ><label>动作<select data-key="action"></select></label
-                ><label>特殊层绑定<select data-key="layer"></select></label
-                ><label
-                  >形状<select data-key="shape">
+                <label>按键 ID<input data-key="id" /></label>
+                <label>显示名称<input data-key="label" /></label>
+                <label>GPIO 引脚<select data-key="gpio"></select></label>
+                <label>按键动作<select data-key="action"></select></label>
+                <label class="wide">特殊层绑定<select data-key="layer"></select></label>
+              </div>
+              <button id="capture" data-icon="target"><span>捕获 GPIO</span></button>
+              <p class="note" id="capture-note">连接设备后，按下实体键即可识别引脚。</p>
+              <details id="geometry"><summary>位置与尺寸</summary>
+                <div class="field-grid"><label>形状<select data-key="shape">
                     <option value="circle">圆形</option>
                     <option value="rect">矩形</option>
                   </select></label
@@ -104,11 +150,16 @@
                   >旋转 (°)<input data-key="rot" type="number" step="1"
                 /></label>
               </div>
-              <button class="capture" id="capture">⌁　捕获 GPIO（按下实体按键）</button>
+              </details>
+              <div class="bottom-actions">
+                <button id="restore" data-icon="undo">还原按键</button>
+                <button id="delete-key" class="danger" data-icon="trash">删除按键</button>
+              </div>
             </div>
           </div>
           <div id="hardware-editor" class="tab-body" hidden>
             <div class="field-grid">
+              <h3>输入与电源</h3>
               <label
                 >上拉方式<select data-hw="pull">
                   <option value="internal_pullup">内部上拉</option>
@@ -131,7 +182,8 @@
                   <option value="false">内部 RC</option>
                 </select></label
               ><label>扩展电源使能 GPIO<select data-hw="extvcc_en"></select></label
-              ><label
+              ><h3>模式选择器</h3>
+              <label
                 >选择器模式<select data-hw="selector">
                   <option value="none">无</option>
                   <option value="analog">模拟档位</option>
@@ -145,7 +197,8 @@
               ><label>特殊档结束值 (mV)<input data-hw="special_max_mv" type="number" /></label
               ><label>锁定档起始值 (mV)<input data-hw="lock_min_mv" type="number" /></label
               ><label>有效 ADC 最大值 (mV)<input data-hw="valid_max_mv" type="number" /></label
-              ><label
+              ><h3>OLED 显示屏</h3>
+              <label
                 >OLED<select data-hw="oled">
                   <option value="false">关闭</option>
                   <option value="true">开启</option>
@@ -158,7 +211,8 @@
               ><label>OLED SDA<select data-hw="sda"></select></label
               ><label>OLED SCL<select data-hw="scl"></select></label
               ><label>OLED 地址<input data-hw="addr" placeholder="0x3c" /></label
-              ><label
+              ><h3>RGB 灯光</h3>
+              <label
                 >启用 RGB<select data-hw="rgb_enabled">
                   <option value="false">关闭</option>
                   <option value="true">开启</option>
@@ -172,7 +226,8 @@
                 </select></label
               ><label
                 >RGB 电流上限 (mA)<input data-hw="rgb_max_ma" type="number" min="0" max="120" /></label
-              ><label
+              ><h3>电池检测</h3>
+              <label
                 >电池检测<select data-hw="battery">
                   <option value="internal_vddh">内部 VDDH</option>
                   <option value="external_ain">外部 AIN</option>
@@ -186,24 +241,52 @@
             </p>
           </div>
           <div id="device-editor" class="tab-body" hidden>
-            <div class="device-card">
-              <div>
-                <span class="eyebrow">WEBHID LINK</span><strong id="device-name">尚未连接</strong>
-              </div>
-              <button id="monitor" disabled>启动按键监控</button>
-            </div>
-            <div class="device-info" id="device-info">
-              连接设备后显示固件版本、配置代数和无线网络参数。
-            </div>
+            <h3 id="device-name">尚未连接</h3>
+            <p id="device-info">请用桌面 Chrome 或 Edge 连接 Universal Hitbox TX。USB 配置时暂停无线发送。</p>
             <div class="stack">
-              <button id="save-device" disabled>写入设备 Flash</button
-              ><button id="read-device" disabled>从设备读取布局</button
-              ><button id="reboot" disabled>重启至 UF2 Bootloader</button
-              ><button class="danger" id="erase" disabled>擦除设备配置</button>
+              <button id="read-device" disabled>从设备读取布局</button>
+              <button data-open="radio">无线配对</button>
+              <button data-open="firmware">生成完整离线 UF2</button>
+              <button id="reboot" disabled>重启至 UF2 Bootloader</button>
+              <button class="danger" id="erase" disabled>擦除设备配置</button>
             </div>
-            <hr />
-            <span class="eyebrow">RADIO NETWORK</span>
-            <div class="field-grid radio-fields">
+          </div>
+        </aside>
+      </section>
+      <section class="validation panel">
+        <strong id="validation-state"></strong>
+        <div id="errors"></div>
+        <div class="memory"><span id="usage"></span><progress id="capacity" max="3808"></progress></div>
+      </section>
+      <footer><span>Universal TX · nRF52840</span><span>本地离线配置器</span></footer>
+    </main>
+    <dialog id="home">
+      <h2>Hitbox 配置器</h2>
+      <p>通过 USB 连接键盘端，点击「连接设备」并选择 Universal Hitbox TX。读取配置后可以直接点按布局图改键，或在引脚表中批量调整。</p>
+      <p>确认接线后点击「写入设备」。写入成功后，拔下 USB 并用电池重启即可进入无线模式。</p>
+      <p>离线使用时，可将 JSON 保存到电脑，或在「工具」中导出带配置的 UF2。20cm 预设使用内部 RC。</p>
+      <button class="primary" data-open="layout">打开按键布局</button>
+    </dialog>
+    <dialog id="dimensions">
+            <h2>名称与板框</h2>
+            <div class="field-grid">
+              <label>板卡名称<input id="profile-name" maxlength="48" /></label>
+              <label>板宽 mm<input data-board="width" type="number" step="0.1" /></label>
+              <label>板高 mm<input data-board="height" type="number" step="0.1" /></label>
+              <label>圆角半径 mm<input data-board="corner_radius" type="number" step="0.1" /></label>
+            </div>
+
+          </dialog>
+    <dialog id="profiles">
+      <h2>我的配置</h2>
+      <p class="note">在当前浏览器中保存多套布局。跨电脑使用或长期备份时请导出 JSON。无线配对参数单独存储在设备中。</p>
+      <div class="filters"><input id="slot-name" maxlength="48" placeholder="配置名称" aria-label="配置名称"/><button id="save-local" class="primary">保存副本</button></div>
+      <div id="slots"></div>
+    </dialog>
+    <dialog id="radio">
+      <h2>无线配对</h2>
+      <p>配对页独立于按键配置。请与接收端保持一致，三个信道须各不相同。</p>
+      <div class="field-grid radio-fields">
               <label>Pairing ID / Base (hex)<input id="radio-base" placeholder="0x42485832" /></label
               ><label>Address Prefix (hex)<input id="radio-prefix" placeholder="0xc7" /></label
               ><label>Channel 1<input id="radio-ch0" type="number" min="0" max="80" /></label
@@ -216,9 +299,11 @@
               ><button id="radio-read" disabled>读取无线参数</button
               ><button id="radio-save" disabled>保存无线参数到配对页</button>
             </div>
-            <hr />
-            <span class="eyebrow">OFFLINE UF2 EXPORT</span>
-            <p class="note">
+
+    </dialog>
+    <dialog id="firmware">
+      <h2>导出离线 UF2</h2>
+      <p class="note">
               导出文件包含 Universal TX 应用、配置 Slot A 和擦除状态 Slot
               B。烧录将覆盖设备原有布局和硬件配置，保留无线配对页。仅升级固件请使用普通 UF2。
             </p>
@@ -232,35 +317,9 @@
                   accept=".bin,application/octet-stream"
               /></label>
             </div>
-          </div>
-        </aside>
-      </div>
-      <section class="bottom-grid">
-        <div class="panel validation">
-          <div class="panel-head">
-            <div>
-              <span class="eyebrow">VALIDATION</span>
-              <h2>配置检查</h2>
-            </div>
-            <span id="validation-state" class="valid-badge">✓ 配置有效</span>
-          </div>
-          <div id="errors" class="errors">
-            GPIO 唯一性、AIN 能力、外设组合和档位阈值会在导出前进行检查。
-          </div>
-        </div>
-        <div class="panel assistant">
-          <div>
-            <span class="eyebrow">AI WORKFLOW</span>
-            <h2>从 PCB 资料生成配置</h2>
-            <p>复制提示词，然后提供 KiCad / LCEDA 引脚表或布局坐标。</p>
-          </div>
-          <button id="prompt">复制 AI 转换提示词</button>
-        </div>
-      </section>
-      <div class="note" id="error" role="alert"></div>
-      <div id="toast" role="status"></div>
-    </main>
-    <footer>Universal nRF52840 Hitbox · 配置在本地浏览器处理 · 无需服务器</footer>
+
+    </dialog>
+    <div id="toast" role="status"></div>
     <script type="module" src="app.mjs"></script>
   </body>
 </html>

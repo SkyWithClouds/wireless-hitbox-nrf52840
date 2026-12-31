@@ -2,7 +2,7 @@ name: Build and Test nrf52840
 
 on:
   push:
-    branches: [main, 'feat/universal-webhid-config']
+    branches: [main, 'feat/universal-webhid-config', 'feat/configurator-ui']
     tags: ['v*']
   pull_request:
     branches: [main, 'feat/universal-webhid-config']
@@ -179,6 +179,7 @@ jobs:
           npm install --ignore-scripts --no-save --no-package-lock playwright-core@1.51.1
           CHROME_BIN="$(command -v google-chrome)" node tests/browser.mjs
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: configurator-screenshots
           path: evidence/*.png
