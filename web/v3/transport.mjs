@@ -15,27 +15,73 @@ function numberOrNull(value) {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+function normalizeSource(raw, usbPresent) {
+  const source = raw.source || raw.sampleSource || 'telemetry';
+  if (source === 'internal_vddh') return usbPresent === false ? 'battery' : 'vddh_rail';
+  if (source === 'external_ain') return 'battery';
+  if (source === 'none') return 'none';
+  return source;
+}
+
 function normalizeTelemetry(raw, info) {
   const legacyPercent =
     info && info[24] !== undefined && info[24] <= 100 ? Number(info[24]) : null;
   if (raw && typeof raw === 'object') {
     const version = Number.isInteger(raw.version) ? raw.version : 1;
-    const mv = numberOrNull(raw.millivolts ?? raw.mv ?? raw.raw_mv);
-    const calibrated = numberOrNull(
-      raw.calibratedMillivolts ?? raw.calibrated_mv ?? raw.calibratedMv,
-    );
+    const available = raw.available !== false;
+    const valid = typeof raw.valid === 'boolean' ? raw.valid : available;
+    const fresh = typeof raw.fresh === 'boolean' ? raw.fresh : true;
+    const cell = typeof raw.cell === 'boolean' ? raw.cell : null;
+    const usbPresent =
+      typeof raw.usbPresent === 'boolean'
+        ? raw.usbPresent
+        : typeof raw.usb_present === 'boolean'
+          ? raw.usb_present
+          : null;
+    const mv = valid
+      ? numberOrNull(raw.millivolts ?? raw.mv ?? raw.raw_mv ?? raw.calibratedMillivolts)
+      : null;
+    const calibrated = valid
+      ? numberOrNull(raw.calibratedMillivolts ?? raw.calibrated_mv ?? raw.calibratedMv)
+      : null;
+    const rawMv = valid
+      ? numberOrNull(raw.rawMillivolts ?? raw.rawMv ?? (raw.millivolts !== undefined || raw.mv !== undefined ? raw.raw_mv : null))
+      : null;
+    // Versioned telemetry must never fall back to the legacy GET_INFO percentage:
+    // an invalid, stale or USB-rail sample explicitly reports percent=null.
     const percent = numberOrNull(raw.percent ?? raw.percentNow);
+    const ageMs = numberOrNull(raw.ageMs ?? raw.age_ms);
+    const sampleAgeSec =
+      ageMs !== null
+        ? Math.floor(ageMs / 1000)
+        : numberOrNull(raw.sampleAgeSec ?? raw.sample_age_sec ?? raw.ageSec);
+    const estimateValid =
+      typeof raw.estimateValid === 'boolean'
+        ? raw.estimateValid
+        : percent !== null && valid && fresh && cell !== false;
     return {
-      available: raw.available !== false,
+      available,
       version,
-      source: raw.source || raw.sampleSource || 'telemetry',
-      valid: raw.valid !== false,
-      percent: percent ?? legacyPercent,
+      source: normalizeSource(raw, usbPresent),
+      rawSource: raw.source || raw.sampleSource || null,
+      valid,
+      fresh,
+      cell,
+      estimateValid,
+      percent,
       millivolts: mv,
+      rawMillivolts: rawMv,
       calibratedMillivolts: calibrated,
-      sampleAgeSec: numberOrNull(raw.sampleAgeSec ?? raw.sample_age_sec ?? raw.ageSec),
+      sampleAgeSec,
+      sampleAgeMs: ageMs,
       sampleSeq: numberOrNull(raw.sampleSeq ?? raw.sample_seq),
-      powered: raw.powered || raw.power || raw.powerState || null,
+      powered:
+        raw.powered ||
+        raw.power ||
+        raw.powerState ||
+        (usbPresent === null ? null : usbPresent ? 'usb_vbus' : 'not_usb_vbus'),
+      usbPresent,
+      capabilities: raw.capabilities && typeof raw.capabilities === 'object' ? { ...raw.capabilities } : null,
       error: raw.error || null,
     };
   }
@@ -44,13 +90,21 @@ function normalizeTelemetry(raw, info) {
       available: false,
       version: 0,
       source: 'none',
+      rawSource: null,
       valid: false,
+      fresh: false,
+      cell: null,
+      estimateValid: false,
       percent: null,
       millivolts: null,
+      rawMillivolts: null,
       calibratedMillivolts: null,
       sampleAgeSec: null,
+      sampleAgeMs: null,
       sampleSeq: null,
       powered: null,
+      usbPresent: null,
+      capabilities: null,
       error: null,
     };
   }
@@ -58,13 +112,21 @@ function normalizeTelemetry(raw, info) {
     available: true,
     version: 0,
     source: 'legacy_percent',
+    rawSource: null,
     valid: legacyPercent !== null,
+    fresh: false,
+    cell: null,
+    estimateValid: false,
     percent: legacyPercent,
     millivolts: null,
+    rawMillivolts: null,
     calibratedMillivolts: null,
     sampleAgeSec: null,
+    sampleAgeMs: null,
     sampleSeq: null,
     powered: null,
+    usbPresent: null,
+    capabilities: null,
     error: null,
   };
 }
@@ -176,6 +238,14 @@ export class V3Device {
           hid: this.hid,
           info: this.hid.info,
         });
+        return normalizeTelemetry(value, this.hid.info);
+      } catch (error) {
+        return { ...normalizeTelemetry(null, this.hid.info), available: false, error: error.message };
+      }
+    }
+    if (this.connected && typeof this.hid.telemetry === 'function') {
+      try {
+        const value = await this._enqueue(() => this.hid.telemetry());
         return normalizeTelemetry(value, this.hid.info);
       } catch (error) {
         return { ...normalizeTelemetry(null, this.hid.info), available: false, error: error.message };

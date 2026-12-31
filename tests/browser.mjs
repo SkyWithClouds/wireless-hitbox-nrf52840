@@ -355,8 +355,9 @@ async function exerciseV3(browser) {
   await page.waitForFunction(() => document.querySelectorAll('.key').length === 19);
 
   // Real WebHID transport against the C firmware host build.
-  const device = spawn('build/journal_test', ['--hid']);
-  const reports = device.stdout[Symbol.asyncIterator]();
+  let device = spawn('build/journal_test', ['--hid']);
+  let reports = device.stdout[Symbol.asyncIterator]();
+  const children = [device];
   let samples = 0;
   try {
     await page.exposeFunction('transferV3Hid', async (id, bytes) => {
@@ -421,13 +422,19 @@ async function exerciseV3(browser) {
     await page.locator('.key[data-id="U11"]').click();
     assert.equal(await page.inputValue('#binding'), 'B');
 
-    // Legacy telemetry shows only the reported percentage, never fake mV.
-    await page.click('#system summary');
-    await page.waitForFunction(() => document.querySelector('#reading')?.textContent.includes('87%'));
+    // Versioned telemetry reports real mV, percent, validity, source and sample age.
+    await page.evaluate(() => {
+      const panel = document.querySelector('#system');
+      if (panel) panel.open = true;
+    });
+    await page.waitForFunction(() => document.querySelector('#reading')?.textContent.includes('3.810 V'));
     const reading = await page.innerText('#reading');
-    assert.match(reading, /87%/);
-    assert.match(reading, /—/);
-    assert.match(await page.innerText('#system'), /旧 WebHID 接口|旧接口/);
+    assert.match(reading, /3\.810 V/);
+    assert.match(reading, /约 65%/);
+    assert.match(reading, /1 秒前/);
+    assert.match(reading, /电池采样（外部 AIN 分压）/);
+    assert.match(await page.innerText('#system'), /设备遥测 v1/);
+    await page.waitForSelector('#curve polyline');
 
     // Real-device monitor in both test view and pin viewer.
     await page.click('[data-do="view-1"]');
@@ -467,12 +474,34 @@ async function exerciseV3(browser) {
     await page.click('#connectBtn');
     await page.waitForFunction(() => document.querySelector('#connStatus')?.textContent.includes('未连接'));
     assert.match(await page.innerText('#connectBtn'), /连接设备/);
+
+    // Old firmware without command 0x08 falls back to legacy percentage only, never fake mV.
+    device = spawn('build/journal_test', ['--hid', '--legacy']);
+    reports = device.stdout[Symbol.asyncIterator]();
+    children.push(device);
+    await page.evaluate(() => {
+      const panel = document.querySelector('#system');
+      if (panel) panel.open = true;
+    });
+    await page.click('#connectBtn');
+    await page.waitForFunction(() => document.querySelector('#connStatus')?.textContent.includes('已连接'));
+    await page.waitForFunction(() => document.querySelector('#reading')?.textContent.includes('87%'));
+    const legacyReading = await page.innerText('#reading');
+    assert.match(legacyReading, /87%/);
+    assert.match(legacyReading, /—/);
+    assert.match(await page.innerText('#system'), /旧 WebHID 0x01|旧接口/);
+    assert.equal(await page.locator('#curve polyline').count(), 0);
+    await page.click('#connectBtn');
+    await page.waitForFunction(() => document.querySelector('#connStatus')?.textContent.includes('未连接'));
+
     assert.deepEqual(requests, [standalone]);
     assert.deepEqual(errors, []);
-    console.log('v3 Chromium: presets, preview guards, v1 action conversion, UF2/JSON and WebHID read/write/monitor passed');
+    console.log('v3 Chromium: presets, preview guards, v1 action conversion, UF2/JSON and WebHID read/write/monitor/telemetry passed');
   } finally {
-    device.stdin.end();
-    device.kill();
+    for (const child of children) {
+      child.stdin.end();
+      child.kill();
+    }
     await page.close();
   }
 }

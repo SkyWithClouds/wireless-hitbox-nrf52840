@@ -38,8 +38,9 @@ static uint8_t commit(unsigned len,uint32_t crc)
 }
 int main(int argc,char **argv)
 {
-    if(argc==2 && !strcmp(argv[1],"--hid")){
+    if(argc>=2 && !strcmp(argv[1],"--hid")){
         static uint8_t frame[64];
+        bool legacy=argc>=3 && !strcmp(argv[2],"--legacy");
         monitor_t live={.reset=1ull<<18,.keys=1<<18,.p0=0xffffffff,.p1=65535,.battery=87,
             .telemetry={
                 .caps=TELEMETRY_CAP_MV|TELEMETRY_CAP_AGE|TELEMETRY_CAP_USB|
@@ -52,7 +53,10 @@ int main(int argc,char **argv)
         game_network=network_default;
         assert(!universal_cfg_load());
         while(fread(frame,1,64,stdin)==64){
-            hid_request(frame,64,&live);
+            if(legacy && frame[0]==0x08){
+                memset(response,0,64);
+                response[0]=frame[0]|0x80;response[1]=frame[1];response[2]=5;
+            }else hid_request(frame,64,&live);
             if(universal_cfg_take_apply_pending())universal_cfg_load();
             assert(fwrite(response,1,64,stdout)==64 && fflush(stdout)==0);
         }

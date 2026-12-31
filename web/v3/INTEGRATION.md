@@ -29,22 +29,29 @@ v3 菜单的“打开高级配置器（兼容）”通过内嵌的旧版 HTML �
 - 写入使用固件 WebHID 的整页写入、逐字节回读与 CRC/代数核对；回读后会再次解码并执行 schema 与 `PSELRESET`/保留引脚/冲突校验。只有校验通过才更新“已生效”，失败回滚本地并尝试回读真实配置。配对、射频与保留引脚（含 `P0.13` 电源使能、`P0.18` 复位、`PSELRESET` 报告位与 LF 晶振占用）由现有校验保护。
 - 离线 UF2 复用内置 Universal TX BIN，生成应用区 + 配置 Slot A；离线缺少真实设备的 `PSELRESET` 掩码，写入设备时按设备报告的掩码最终校验。20cm 旧外部晶振配置仍保留确认提示。
 
-## 遥测接入点
+## 遥测接入
 
 旧 0x01..0x07 WebHID 接口只提供 `GET_INFO` 的电池百分比。界面不会据此虚构电压、曲线、有效性或样本年龄，只显示百分比并在缺少 mV 时显示 `—` 和说明文字。
 
-新遥测可任选以下方式接入，返回值会经 `normalizeTelemetry` 归一：
+现已接入 Universal TX 命令 `0x08`（见 `docs/WEBHID_TELEMETRY.md`）。`V3Device.readTelemetry()` 直接调用 `HitboxHID.telemetry()`；旧固件返回“未知命令”时 `telemetry()` 返回 `null`，适配层回退为 `version: 0, source: 'legacy_percent'`，mV、有效性和样本年龄保持 `null`。
 
-- `registerTelemetryProvider(async ({ device, hid, info }) => ({ ... }))`；
-- 或在页面注入 `globalThis.__hitboxTelemetryProvider`；
-- 或由后续固件侧在 `HitboxHID` 上增加 `readTelemetry()` 方法，适配层会动态发现。
+`normalizeTelemetry` 将 v1 遥测归一为：
 
-可提供字段：`version`、`available`、`source`、`valid`、`percent`、`millivolts`/`mv`/`raw_mv`、`calibratedMillivolts`/`calibrated_mv`、`sampleAgeSec`/`sample_age_sec`、`sampleSeq`/`sample_seq`、`powered`/`power`、`error`。旧接口回退为 `version: 0, source: 'legacy_percent'`，mV 与样本年龄保持 `null`。
+- 来源：`external_ain` → `battery`；`internal_vddh` 且 `usbPresent` → `vddh_rail`（否则 `battery`）；`none` 保持 `none`，同时保留 `rawSource`；
+- 电压：`millivolts`（实际换算 mV）与 `rawMillivolts`（SAADC 引脚 mV），无效样本为 `null`；
+- 状态：`valid`、`fresh`、`cell`、`estimateValid`、`percent`（仅有效估算时为数字，否则 `null`）、`sampleAgeSec`/`sampleAgeMs`、`sampleSeq`、`usbPresent`、`capabilities`；
+- v1 遥测的 `percent` 不回退到旧 `GET_INFO` 百分比，避免 USB 供电轨或过期样本被当成电芯电量。
+
+界面仅对有效、未过期、`cell` 为真且 `estimateValid` 为真的样本绘制曲线与显示百分比；供电轨、过期和无效样本均不估算。连接期间每 5 秒只读刷新一次遥测。
+
+仍可选用 `registerTelemetryProvider(async ({ device, hid, info }) => ({ ... }))` 或注入 `globalThis.__hitboxTelemetryProvider` 覆盖数据源。可提供字段：`version`、`available`、`source`、`rawSource`、`valid`、`fresh`、`cell`、`estimateValid`、`percent`、`rawMillivolts`/`rawMv`、`millivolts`/`mv`/`raw_mv`、`calibratedMillivolts`/`calibrated_mv`、`sampleAgeMs`/`ageMs`、`sampleAgeSec`/`sample_age_sec`、`sampleSeq`/`sample_seq`、`usbPresent`、`powered`/`power`、`capabilities`、`error`。
 
 ## 局限
 
 - v1 固件只理解逻辑 action；主机模式、键盘模式、键鼠混合、摇杆方向、赛事锁、启动输入模式及单键键盘映射仅能做本地预览，不能写入或进入离线 UF2。
 - 天刃星 Pro 未接线前只能预览；分配真实 GPIO 并核对保留引脚/物理布局前不会放行写入。
 - 离线 UF2 无法包含当前设备的 `PSELRESET` 掩码，最终引脚校验以 WebHID 连接设备后写入时为准。
-- 旧 WebHID 仅返回电池百分比，电压曲线等待新版遥测接入后才会出现真实数据。
+- 旧 WebHID 固件仅返回电池百分比，不显示 mV、样本年龄和估算曲线；需刷入含 `0x08` 遥测的 Universal TX 固件后才有真实遥测。
+- 内部 VDDH/5 配置在 USB 配置模式下测得的是供电轨，不提供电芯电压或电量估算；实际电芯采样需使用外部 AIN 分压配置并核对硬件分压比。
+- 电量估算仅基于电压曲线，不能替代库仑计；充电、负载和大电流无线发送都会影响读数。
 - 兼容高级配置器以独立旧版状态运行，不共享 v3 的布局草稿；两者的 WebHID 操作不会同时进行。

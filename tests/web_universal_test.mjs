@@ -90,6 +90,7 @@ test('duplicate GPIO and illegal AIN assignments are rejected with field paths',
 
 import { decodeProfile } from '../web/schema.mjs';
 import { HitboxHID, parseTelemetry, TELEMETRY_LENGTH } from '../web/webhid.mjs';
+import { V3Device } from '../web/v3/transport.mjs';
 import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 for (const [i, name] of ['20cm_nrf', 'promicro'].entries()) {
@@ -367,4 +368,156 @@ test('telemetry returns null on legacy firmware and keeps old commands working',
   const monitor = await host.monitor(false);
   assert.equal(monitor.length, 12);
   assert.equal(monitor[11], 65);
+});
+
+function telemetryBytes(overrides = {}) {
+  const {
+    version = 1,
+    caps = 0x2f,
+    validity = 0x0f,
+    source = 2,
+    usb = 1,
+    percent = 65,
+    rawMv = 1905,
+    mv = 3810,
+    seq = 7,
+    ageMs = 1234,
+  } = overrides;
+  const bytes = new Uint8Array(16);
+  bytes.set([version, caps, validity, source, usb, percent]);
+  const v = new DataView(bytes.buffer);
+  v.setUint16(6, rawMv, true);
+  v.setUint16(8, mv, true);
+  v.setUint16(10, seq, true);
+  v.setUint32(12, ageMs, true);
+  return bytes;
+}
+
+function makeTransportDevice(reply) {
+  const device = new V3Device();
+  device.hid.info = Uint8Array.from({ length: 33 }, (_, i) =>
+    i === 5 ? 1 : i === 24 ? 87 : 0,
+  );
+  device.hid.device = {
+    opened: true,
+    async sendReport(id, b) {
+      const out = new Uint8Array(64),
+        v = new DataView(out.buffer);
+      out.set([b[0] | 128, b[1]]);
+      const r = reply(b);
+      if (Array.isArray(r) || r instanceof Uint8Array) {
+        out[4] = r.length;
+        out.set(r, 6);
+      } else {
+        out[2] = r;
+      }
+      device.hid.input({ reportId: 0, data: v });
+    },
+  };
+  return device;
+}
+
+test('v3 transport normalizes versioned telemetry and keeps rail/invalid states honest', async () => {
+  const cellDevice = makeTransportDevice(() => telemetryBytes());
+  const cell = await cellDevice.readTelemetry();
+  assert.equal(cell.available, true);
+  assert.equal(cell.version, 1);
+  assert.equal(cell.source, 'battery');
+  assert.equal(cell.rawSource, 'external_ain');
+  assert.equal(cell.valid, true);
+  assert.equal(cell.fresh, true);
+  assert.equal(cell.cell, true);
+  assert.equal(cell.estimateValid, true);
+  assert.equal(cell.millivolts, 3810);
+  assert.equal(cell.rawMillivolts, 1905);
+  assert.equal(cell.calibratedMillivolts, null);
+  assert.equal(cell.percent, 65);
+  assert.equal(cell.sampleAgeSec, 1);
+  assert.equal(cell.sampleAgeMs, 1234);
+  assert.equal(cell.sampleSeq, 7);
+  assert.equal(cell.usbPresent, true);
+  assert.equal(cell.powered, 'usb_vbus');
+  assert.equal(cell.capabilities.cellSource, true);
+  assert.equal(cell.capabilities.railSource, false);
+
+  const railDevice = makeTransportDevice(() =>
+    telemetryBytes({
+      caps: 0x37,
+      validity: 0x03,
+      source: 1,
+      usb: 1,
+      percent: 0xff,
+      rawMv: 1012,
+      mv: 5060,
+      seq: 9,
+      ageMs: 800,
+    }),
+  );
+  const rail = await railDevice.readTelemetry();
+  assert.equal(rail.source, 'vddh_rail');
+  assert.equal(rail.rawSource, 'internal_vddh');
+  assert.equal(rail.valid, true);
+  assert.equal(rail.fresh, true);
+  assert.equal(rail.cell, false);
+  assert.equal(rail.estimateValid, false);
+  assert.equal(rail.percent, null);
+  assert.equal(rail.millivolts, 5060);
+  assert.equal(rail.rawMillivolts, 1012);
+  assert.equal(rail.capabilities.railSource, true);
+
+  const staleDevice = makeTransportDevice(() =>
+    telemetryBytes({
+      validity: 0x05,
+      source: 2,
+      usb: 1,
+      percent: 0xff,
+      rawMv: 1850,
+      mv: 3700,
+      seq: 10,
+      ageMs: 21000,
+    }),
+  );
+  const stale = await staleDevice.readTelemetry();
+  assert.equal(stale.valid, true);
+  assert.equal(stale.fresh, false);
+  assert.equal(stale.cell, true);
+  assert.equal(stale.estimateValid, false);
+  assert.equal(stale.percent, null);
+  assert.equal(stale.millivolts, 3700);
+  assert.equal(stale.sampleAgeSec, 21);
+
+  const invalidDevice = makeTransportDevice(() =>
+    telemetryBytes({
+      validity: 0,
+      source: 0,
+      usb: 1,
+      percent: 0xff,
+      rawMv: 0,
+      mv: 0,
+      seq: 11,
+      ageMs: 50,
+    }),
+  );
+  const invalid = await invalidDevice.readTelemetry();
+  assert.equal(invalid.valid, false);
+  assert.equal(invalid.fresh, false);
+  assert.equal(invalid.cell, false);
+  assert.equal(invalid.estimateValid, false);
+  assert.equal(invalid.source, 'none');
+  assert.equal(invalid.percent, null);
+  assert.equal(invalid.millivolts, null);
+  assert.equal(invalid.rawMillivolts, null);
+});
+
+test('v3 transport falls back to legacy percentage when command 0x08 is unsupported', async () => {
+  const legacyDevice = makeTransportDevice(() => 5);
+  const legacy = await legacyDevice.readTelemetry();
+  assert.equal(legacy.available, true);
+  assert.equal(legacy.version, 0);
+  assert.equal(legacy.source, 'legacy_percent');
+  assert.equal(legacy.percent, 87);
+  assert.equal(legacy.millivolts, null);
+  assert.equal(legacy.rawMillivolts, null);
+  assert.equal(legacy.calibratedMillivolts, null);
+  assert.equal(legacy.sampleAgeSec, null);
 });
