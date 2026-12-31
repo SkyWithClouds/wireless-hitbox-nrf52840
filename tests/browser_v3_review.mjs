@@ -65,8 +65,11 @@ export async function exerciseV3Review(browser) {
     );
     await page.click('#dock [data-do="save"]');
     await page.waitForSelector('#modal[open]');
-    assert.match(await page.innerText('#modal'), /按键消抖/);
-    assert.match(await page.innerText('#modal'), /休眠时间/);
+    const saveSummary = await page.innerText('#modal');
+    assert.match(saveSummary, /消抖时间/);
+    assert.match(saveSummary, /8 ms/);
+    assert.match(saveSummary, /休眠时间/);
+    assert.match(saveSummary, /15 分钟/);
     await page.click('#modal [data-do="replace"]');
     await waitFor(page, () => !document.querySelector('#modal').open);
     assert.match(await page.innerText('#dock'), /本地已保存/);
