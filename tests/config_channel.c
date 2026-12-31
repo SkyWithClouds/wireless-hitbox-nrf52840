@@ -341,7 +341,7 @@ static void test_end_to_end(void)
     cfg_tx_session_t tx;
     cfg_bridge_t br;
     cfg_assembler_t at_rsp;
-    uint8_t req[CFG_MESSAGE_SIZE], rsp[CFG_MESSAGE_SIZE], out[CFG_MESSAGE_SIZE];
+    uint8_t req[CFG_MESSAGE_SIZE], rsp[CFG_MESSAGE_SIZE];
     uint8_t frame[CFG_FRAME_SIZE];
     put_request(req, 3, 0x41, 0x33);
     put_response(rsp, req, 0xaa);
