@@ -14,7 +14,7 @@ const uint8_t wired_device_desc[] = {
     64,                       // bMaxPacketSize0
     0xFE, 0xCA,               // idVendor 0xCafe
     0x85, 0x52,               // idProduct 0x5285 (composite: vendor + gamepad)
-    0x00, 0x02,               // bcdDevice 2.00
+    0x01, 0x02,               // bcdDevice 2.01: timed attach after UF2
     1, 2, 3,                  // manufacturer/product/serial string indexes
     1                         // bNumConfigurations
 };
@@ -176,20 +176,69 @@ bool wired_gamepad_tx_pending(const wired_gamepad_tx_t *tx)
     return tx->pending;
 }
 
+static uint32_t usb_elapsed(uint32_t now, uint32_t start)
+{
+    return now-start;
+}
+
 wired_usb_boot_action_t wired_usb_boot_step(wired_usb_boot_t *boot,
                                             const wired_usb_boot_inputs_t *in)
 {
-    if(!in->present)return WIRED_USB_BOOT_NONE;
-    if(!boot->started){
+    if(!in->present){
+        *boot=(wired_usb_boot_t){0};
+        return WIRED_USB_BOOT_NONE;
+    }
+    if(boot->phase==WIRED_USB_PHASE_IDLE){
+        boot->phase=WIRED_USB_PHASE_DETACH;
+        boot->phase_start=in->now_ms;
+        boot->session_start=in->now_ms;
+        boot->timer_active=true;
+        return WIRED_USB_BOOT_TAKEOVER;
+    }
+    if(boot->mounted)boot->timer_active=false;
+    if(boot->phase==WIRED_USB_PHASE_DETACH){
+        if(usb_elapsed(in->now_ms,boot->phase_start)<WIRED_USB_DETACH_MS)
+            return WIRED_USB_BOOT_NONE;
         boot->started=true;
+        boot->phase=WIRED_USB_PHASE_ACTIVE;
         return WIRED_USB_BOOT_INIT;
     }
-    if(boot->ready)return WIRED_USB_BOOT_NONE;
-    if(in->output_ready && in->usbd_ready && in->hfclk_ready){
+    if(boot->phase==WIRED_USB_PHASE_RECOVER_DETACH){
+        if(usb_elapsed(in->now_ms,boot->phase_start)<WIRED_USB_DETACH_MS)
+            return WIRED_USB_BOOT_NONE;
+        boot->phase=WIRED_USB_PHASE_ACTIVE;
+        boot->ready=false;
+        boot->timer_active=false;
+        return WIRED_USB_BOOT_RECOVER_ON;
+    }
+    if(!boot->ready && in->output_ready && in->usbd_ready && in->hfclk_ready){
         boot->ready=true;
         return WIRED_USB_BOOT_READY;
     }
+    if(!boot->recovered && !boot->mounted &&
+       usb_elapsed(in->now_ms,boot->session_start)>=WIRED_USB_RECOVERY_MS){
+        boot->recovered=true;
+        boot->ready=false;
+        boot->phase=WIRED_USB_PHASE_RECOVER_DETACH;
+        boot->phase_start=in->now_ms;
+        return WIRED_USB_BOOT_RECOVER_OFF;
+    }
     return WIRED_USB_BOOT_NONE;
+}
+
+void wired_usb_boot_note_mounted(wired_usb_boot_t *boot)
+{
+    boot->mounted=true;
+    boot->timer_active=false;
+}
+
+void wired_usb_boot_init_failed(wired_usb_boot_t *boot, uint32_t now_ms)
+{
+    boot->started=false;
+    boot->ready=false;
+    boot->phase=WIRED_USB_PHASE_DETACH;
+    boot->phase_start=now_ms;
+    boot->timer_active=true;
 }
 
 bool wired_telemetry_should_sample(bool usb_active, bool config_valid, bool have_sample,

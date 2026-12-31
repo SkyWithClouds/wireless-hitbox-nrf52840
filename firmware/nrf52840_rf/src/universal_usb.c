@@ -12,13 +12,65 @@
 static monitor_t live;
 static const char *strings[] = {"\x09\x04","Hitbox","Universal Hitbox TX","","Configuration"};
 extern void tusb_hal_nrf_power_event(uint32_t event);
-static bool usb_started, usb_ready;
+static bool usb_started, usb_ready, usb_inited, timer_on;
 volatile bool universal_usb_requested;
 static uint32_t reboot_deadline, probe_start;
 static wired_usb_session_t session;
 static wired_usb_boot_t boot;
 static wired_gamepad_tx_t gamepad_tx;
 static uint8_t gamepad_current[WIRED_GAMEPAD_REPORT_LEN];
+
+// Dedicated free-running 1 MHz 32-bit timer for USB attach/recovery timing.
+// TIMER4 is idle elsewhere; it is started only while a Vbus USB session is
+// actually being serviced, never on battery/wireless operation, and stopped
+// on mount or Vbus loss. RTC/LFCLK/config validity are not required.
+static void usb_timer_start(void)
+{
+    NRF_TIMER4->TASKS_STOP=1;
+    NRF_TIMER4->SHORTS=0;
+    NRF_TIMER4->MODE=TIMER_MODE_MODE_Timer;
+    NRF_TIMER4->TASKS_CLEAR=1;
+    NRF_TIMER4->PRESCALER=4;
+    NRF_TIMER4->BITMODE=TIMER_BITMODE_BITMODE_32Bit;
+    NRF_TIMER4->TASKS_START=1;
+}
+static void usb_timer_stop(void){NRF_TIMER4->TASKS_STOP=1;}
+static uint32_t usb_timer_now_ms(void)
+{
+    NRF_TIMER4->TASKS_CAPTURE[0]=1;
+    return NRF_TIMER4->CC[0]/1000u;
+}
+static void usb_timer_sync(void)
+{
+    if(boot.timer_active && !timer_on){usb_timer_start();timer_on=true;}
+    else if(!boot.timer_active && timer_on){usb_timer_stop();timer_on=false;}
+}
+
+// Explicit physical detach and residue cleanup. Only defined USBD registers
+// are touched (never a struct memset over reserved holes); EVENTCAUSE is W1C.
+static void usb_hw_detach_cleanup(void)
+{
+    NVIC_DisableIRQ(USBD_IRQn);
+    NRF_USBD->USBPULLUP=0;
+    NRF_USBD->INTENCLR=UINT32_MAX;
+    NRF_USBD->ENABLE=0;
+    // Clear only the event bits actually raised (W1C), no reserved-bit noise.
+    uint32_t cause=NRF_USBD->EVENTCAUSE;
+    NRF_USBD->EVENTCAUSE=cause;
+    NRF_USBD->EVENTS_USBRESET=0;
+    NRF_USBD->EVENTS_USBEVENT=0;
+    NRF_USBD->EVENTS_EP0SETUP=0;
+    NRF_USBD->EVENTS_EP0DATADONE=0;
+    NRF_USBD->EVENTS_SOF=0;
+    NRF_USBD->EVENTS_EPDATA=0;
+    NRF_USBD->EVENTS_STARTED=0;
+    for(unsigned i=0;i<8;i++){
+        NRF_USBD->EVENTS_ENDEPIN[i]=0;
+        NRF_USBD->EVENTS_ENDEPOUT[i]=0;
+    }
+    __DSB();
+    NVIC_ClearPendingIRQ(USBD_IRQn);
+}
 
 uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance)
 {
@@ -65,10 +117,18 @@ void universal_usb_init(void)
         unsigned pin=NRF_UICR->PSELRESET[i];
         if(pin<GPIO_COUNT)live.reset|=UINT64_C(1)<<pin;
     }
-    NRF_USBD->INTENCLR=UINT32_MAX;
-    NRF_USBD->ENABLE=0;
+    usb_timer_stop();
+    timer_on=false;
+    usb_hw_detach_cleanup();
+    // UF2 can jump directly into the application. Mask inherited sources
+    // on the shared POWER/CLOCK IRQ before enabling our two VBUS events.
+    NRF_POWER->INTENCLR=NRF_POWER->INTENSET;
+    NRF_CLOCK->INTENCLR=NRF_CLOCK->INTENSET;
+    NRF_POWER->EVENTS_USBPWRRDY=0;
     NRF_POWER->EVENTS_USBDETECTED=0;
     NRF_POWER->EVENTS_USBREMOVED=0;
+    __DSB();
+    NVIC_ClearPendingIRQ(POWER_CLOCK_IRQn);
     NRF_POWER->INTENSET=POWER_INTENSET_USBDETECTED_Msk|POWER_INTENSET_USBREMOVED_Msk;
     NVIC_SetPriority(POWER_CLOCK_IRQn,2);
     NVIC_SetPriority(USBD_IRQn,3);
@@ -123,6 +183,7 @@ static void reset_usb_session_state(void)
 
 void tud_mount_cb(void)
 {
+    wired_usb_boot_note_mounted(&boot);
     reset_usb_session_state();
 }
 void tud_umount_cb(void)
@@ -182,16 +243,39 @@ void tud_hid_report_failed_cb(uint8_t instance,hid_report_type_t report_type,
 
 void universal_usb_service(void)
 {
+    bool present=universal_usb_present();
+    // Start the dedicated timer before the first timestamp of a new session.
+    if(present && !timer_on && boot.phase==WIRED_USB_PHASE_IDLE){
+        usb_timer_start();
+        timer_on=true;
+    }
+    uint32_t now_ms=timer_on?usb_timer_now_ms():0;
     wired_usb_boot_inputs_t inputs={
-        .present=universal_usb_present(),
+        .present=present,
         .output_ready=(NRF_POWER->USBREGSTATUS&POWER_USBREGSTATUS_OUTPUTRDY_Msk)!=0,
         .usbd_ready=(NRF_USBD->EVENTCAUSE&USBD_EVENTCAUSE_READY_Msk)!=0,
         .hfclk_ready=(NRF_CLOCK->HFCLKSTAT&(CLOCK_HFCLKSTAT_STATE_Msk|CLOCK_HFCLKSTAT_SRC_Msk))
-            ==(CLOCK_HFCLKSTAT_STATE_Msk|CLOCK_HFCLKSTAT_SRC_Msk)
+            ==(CLOCK_HFCLKSTAT_STATE_Msk|CLOCK_HFCLKSTAT_SRC_Msk),
+        .now_ms=now_ms
     };
     wired_usb_boot_action_t action=wired_usb_boot_step(&boot,&inputs);
+    usb_timer_sync();
+    if(action==WIRED_USB_BOOT_TAKEOVER){
+        // Bootloader/app handover may leave D+ pulled up or USBD half alive.
+        usb_ready=false;
+        if(!usb_inited)usb_hw_detach_cleanup();
+        else NRF_USBD->USBPULLUP=0;
+        return;
+    }
     if(action==WIRED_USB_BOOT_INIT){
-        if(!tusb_init()){boot.started=false;return;}
+        if(!usb_inited){
+            if(!tusb_init()){
+                wired_usb_boot_init_failed(&boot,now_ms);
+                usb_timer_sync();
+                return;
+            }
+            usb_inited=true;
+        }
         usb_started=true;
         tusb_hal_nrf_power_event(0);
         return;
@@ -199,14 +283,25 @@ void universal_usb_service(void)
     if(action==WIRED_USB_BOOT_READY){
         tusb_hal_nrf_power_event(2);
         usb_ready=true;
+    }else if(action==WIRED_USB_BOOT_RECOVER_OFF){
+        // One-shot clean disconnect; stack stays initialised (no tusb_init).
+        tusb_hal_nrf_power_event(1);
+        NRF_USBD->USBPULLUP=0;
+        usb_ready=false;
+    }else if(action==WIRED_USB_BOOT_RECOVER_ON){
+        tusb_hal_nrf_power_event(0);
     }
+    // During recovery TinyUSB must still consume its disconnect/unplug events;
+    // tud_task_ext clears them, so keep polling instead of stalling.
+    if(!usb_ready && !boot.recovered)return;
+    tud_task_ext(0,false);
+    usb_timer_sync();
     if(!usb_ready)return;
     // Stop weak pulls even if the browser closes without a STOP report.
     if(session.probing && ((NRF_RTC2->COUNTER-probe_start)&0xffffffu)>32768u){
         session.probing=false;
         board_probe(false);
     }
-    tud_task_ext(0,false);
     if(session.response_pending && tud_hid_n_ready(WIRED_ITF_VENDOR) &&
        tud_hid_n_report(WIRED_ITF_VENDOR,0,response,sizeof(response))){
         session.response_pending=false;
@@ -225,7 +320,11 @@ void universal_usb_service(void)
 }
 void universal_usb_stop(void)
 {
+    usb_timer_stop();
+    timer_on=false;
     if(usb_started)tusb_hal_nrf_power_event(1);
+    NRF_USBD->USBPULLUP=0;
     NVIC_DisableIRQ(USBD_IRQn);
     NRF_USBD->ENABLE=0;
+    usb_ready=false;
 }

@@ -23,6 +23,8 @@
 
 ## 有线 HID 游戏控制器
 
+升级普通 UF2 后，保持 USB 数据线连接。引导盘消失后等待约 10 秒，再打开 `joy.cpl` 和配套配置器。Windows 上的网页选择器可能显示 `Configuration`，游戏手柄显示 `Universal Hitbox TX`。两者属于同一块键盘。若都没有出现，保持插线，短按一次 `SW_RST`，松手等 5 秒再检查。双击会重新进入引导盘。此时保留原配置，避免擦除或刷入预设包。
+
 USB 接入且板卡配置有效时，Universal TX 同时提供两个彼此独立的 HID 接口：接口 0 仍是原有的 64 字节 vendor WebHID（usage page `0xFF00`、usage `1`，报告与配置/配对命令协议不变），接口 1 是标准 USB HID Game Pad（Generic Desktop / Game Pad，1 ms 中断输入）。两者共用同一份已生效配置、消抖、层、赛事锁和双向回中 SOCD 语义，不使用 XInput、连发或宏。
 
 - Windows “游戏控制器”（`joy.cpl`）中显示为 Generic HID / HID 游戏控制器；`X`/`Y` 轴固定居中，方向输出为 8 向方向帽，A1–A14 对应按钮 1–14，F1–F5 对应按钮 15–19；方向组合按回中 SOCD 处理（相反方向同时按下时方向帽回空）。

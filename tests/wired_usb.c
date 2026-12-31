@@ -117,6 +117,7 @@ static void test_device_and_config_descriptors(void)
     assert(wired_device_desc[7] == 64);
     assert(u16(wired_device_desc + 8) == WIRED_USB_VID);
     assert(u16(wired_device_desc + 10) == WIRED_USB_PID_COMPOSITE);
+    assert(u16(wired_device_desc + 12) == 0x0201);
     assert(u16(wired_device_desc + 10) != WIRED_USB_PID_LEGACY);
     assert(wired_device_desc[17] == 1);
 
@@ -417,23 +418,159 @@ static void test_hid_event_isolation_and_session_reset(void)
     assert(!session.response_pending && !session.reboot_pending && !session.probing);
 }
 
+static wired_usb_boot_inputs_t boot_in(bool present, bool hw, uint32_t now_ms)
+{
+    wired_usb_boot_inputs_t in = {0};
+    in.present = present;
+    in.output_ready = hw;
+    in.usbd_ready = hw;
+    in.hfclk_ready = hw;
+    in.now_ms = now_ms;
+    return in;
+}
+
 static void test_usb_boot_state_machine(void)
 {
-    wired_usb_boot_t b = {0};
-    wired_usb_boot_inputs_t in = {0};
-    assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
-    in.present = true;
-    assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_INIT);
-    assert(b.started && !b.ready);
-    assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
-    in.output_ready = true;
-    assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
-    in.usbd_ready = true;
-    assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
-    in.hfclk_ready = true;
-    assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_READY);
-    assert(b.ready);
-    assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
+    // Battery/no Vbus: no action, no timer, no session state.
+    {
+        wired_usb_boot_t b = {0};
+        wired_usb_boot_inputs_t in = boot_in(false, true, 0);
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
+        assert(b.phase == WIRED_USB_PHASE_IDLE && !b.timer_active && !b.started);
+        in.now_ms = 99999;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
+        assert(!b.timer_active);
+    }
+
+    // Takeover: explicit detach window of 250 ms before INIT; hardware ready
+    // flags are ignored until after INIT; mount stops the timer and blocks
+    // recovery even past the recovery deadline.
+    {
+        wired_usb_boot_t b = {0};
+        wired_usb_boot_inputs_t in = boot_in(true, true, 1000);
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_TAKEOVER);
+        assert(b.timer_active && b.phase == WIRED_USB_PHASE_DETACH);
+        in.now_ms = 1249;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
+        in.now_ms = 1250;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_INIT);
+        assert(b.started && !b.ready && b.timer_active);
+        in = boot_in(true, false, 1251);
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
+        in.output_ready = true;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
+        in.usbd_ready = true;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
+        in = boot_in(true, true, 1300);
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_READY);
+        assert(b.ready);
+        wired_usb_boot_note_mounted(&b);
+        assert(b.mounted && !b.timer_active);
+        in = boot_in(true, true, 5000); // exactly session_start + RECOVERY_MS
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
+        assert(!b.recovered && !b.timer_active);
+    }
+
+    // Recovery when hardware READY never arrives: only after the full timeout,
+    // disconnect -> 250 ms physical gap -> reconnect, no second INIT/recovery.
+    {
+        wired_usb_boot_t b = {0};
+        wired_usb_boot_inputs_t in = boot_in(true, false, 0);
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_TAKEOVER);
+        in.now_ms = 250;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_INIT);
+        assert(b.started);
+        in.now_ms = WIRED_USB_RECOVERY_MS - 1;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
+        assert(!b.recovered);
+        in.now_ms = WIRED_USB_RECOVERY_MS;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_RECOVER_OFF);
+        assert(b.recovered && b.started && !b.ready && b.timer_active);
+        in.now_ms = WIRED_USB_RECOVERY_MS + WIRED_USB_DETACH_MS - 1;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
+        in.now_ms = WIRED_USB_RECOVERY_MS + WIRED_USB_DETACH_MS;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_RECOVER_ON);
+        assert(!b.ready && !b.timer_active && b.started);
+        in.now_ms += 1;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
+        in = boot_in(true, true, in.now_ms + 10);
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_READY);
+        assert(b.ready);
+        // Never mounted: still no second recovery and no repeated INIT.
+        in.now_ms = 60000;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
+        assert(b.recovered && !b.timer_active);
+    }
+
+    // Hardware READY arrived but host never mounted: recovery still runs once.
+    {
+        wired_usb_boot_t b = {0};
+        wired_usb_boot_inputs_t in = boot_in(true, false, 0);
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_TAKEOVER);
+        in.now_ms = 250;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_INIT);
+        in = boot_in(true, true, 260);
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_READY);
+        in.now_ms = WIRED_USB_RECOVERY_MS - 1;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
+        in.now_ms = WIRED_USB_RECOVERY_MS;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_RECOVER_OFF);
+        assert(!b.ready && b.timer_active);
+        in.now_ms = WIRED_USB_RECOVERY_MS + WIRED_USB_DETACH_MS;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_RECOVER_ON);
+        in = boot_in(true, true, in.now_ms + 1);
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_READY);
+    }
+
+    // Mount/suspend latch before the deadline forbids recovery; unplug resets
+    // everything for a fresh session, including during the recovery gap.
+    {
+        wired_usb_boot_t b = {0};
+        wired_usb_boot_inputs_t in = boot_in(true, false, 0);
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_TAKEOVER);
+        in.now_ms = 250;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_INIT);
+        in = boot_in(true, true, 260);
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_READY);
+        wired_usb_boot_note_mounted(&b);
+        assert(!b.timer_active && b.mounted);
+        in = boot_in(true, true, WIRED_USB_RECOVERY_MS);
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
+        assert(!b.recovered);
+        // Unplug during a recovery gap.
+        wired_usb_boot_t r = {0};
+        in = boot_in(true, false, 0);
+        assert(wired_usb_boot_step(&r, &in) == WIRED_USB_BOOT_TAKEOVER);
+        in.now_ms = 250;
+        assert(wired_usb_boot_step(&r, &in) == WIRED_USB_BOOT_INIT);
+        in.now_ms = WIRED_USB_RECOVERY_MS;
+        assert(wired_usb_boot_step(&r, &in) == WIRED_USB_BOOT_RECOVER_OFF);
+        in = boot_in(false, false, WIRED_USB_RECOVERY_MS + 50);
+        assert(wired_usb_boot_step(&r, &in) == WIRED_USB_BOOT_NONE);
+        assert(r.phase == WIRED_USB_PHASE_IDLE && !r.timer_active &&
+               !r.recovered && !r.mounted && !r.started && !r.ready);
+        in = boot_in(true, false, 10000);
+        assert(wired_usb_boot_step(&r, &in) == WIRED_USB_BOOT_TAKEOVER);
+        assert(r.timer_active && !r.recovered);
+        in.now_ms = 10250;
+        assert(wired_usb_boot_step(&r, &in) == WIRED_USB_BOOT_INIT);
+    }
+
+    // tusb_init failure returns to detach wait without consuming the recovery.
+    {
+        wired_usb_boot_t b = {0};
+        wired_usb_boot_inputs_t in = boot_in(true, false, 0);
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_TAKEOVER);
+        in.now_ms = 250;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_INIT);
+        wired_usb_boot_init_failed(&b, 260);
+        assert(!b.started && !b.ready && !b.recovered && b.timer_active &&
+               b.phase == WIRED_USB_PHASE_DETACH);
+        in.now_ms = 509;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_NONE);
+        in.now_ms = 510;
+        assert(wired_usb_boot_step(&b, &in) == WIRED_USB_BOOT_INIT);
+    }
 }
 
 static void test_telemetry_gating_and_finalize(void)

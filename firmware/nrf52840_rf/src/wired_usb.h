@@ -70,19 +70,49 @@ void wired_gamepad_tx_completed(wired_gamepad_tx_t *tx);
 void wired_gamepad_tx_failed(wired_gamepad_tx_t *tx);
 bool wired_gamepad_tx_pending(const wired_gamepad_tx_t *tx);
 
-// Non-blocking USBD start sequence: init -> wait for all power/clock events ->
-// ready. No flag is waited for in a busy loop here.
+// Non-blocking USBD start/recovery timing, driven by a monotonic millisecond
+// clock from an independent hardware timer (never RTC/LFCLK/config).
+// TAKEOVER: Vbus session begins; hardware must force pull-up off and clear
+//   residual USBD state, then wait DETACH_MS with D+ physically disconnected.
+// INIT: detach interval elapsed; initialise TinyUSB (once ever) and enable
+//   power detection. READY: hardware ready; notify TinyUSB.
+// RECOVER_OFF/RECOVER_ON: single one-shot recovery when Vbus stays present and
+//   the host never mounts within RECOVERY_MS; disconnect, wait DETACH_MS,
+//   reconnect without re-running tusb_init. Mounting (including suspend)
+//   latches the session and stops the timer; Vbus loss resets the session.
+#define WIRED_USB_DETACH_MS 250u
+#define WIRED_USB_RECOVERY_MS 4000u
 typedef enum {
-    WIRED_USB_BOOT_NONE=0, WIRED_USB_BOOT_INIT, WIRED_USB_BOOT_READY
+    WIRED_USB_BOOT_NONE=0,
+    WIRED_USB_BOOT_TAKEOVER,
+    WIRED_USB_BOOT_INIT,
+    WIRED_USB_BOOT_READY,
+    WIRED_USB_BOOT_RECOVER_OFF,
+    WIRED_USB_BOOT_RECOVER_ON
 } wired_usb_boot_action_t;
+typedef enum {
+    WIRED_USB_PHASE_IDLE=0,
+    WIRED_USB_PHASE_DETACH,
+    WIRED_USB_PHASE_ACTIVE,
+    WIRED_USB_PHASE_RECOVER_DETACH
+} wired_usb_boot_phase_t;
 typedef struct {
     bool present, output_ready, usbd_ready, hfclk_ready;
+    uint32_t now_ms;
 } wired_usb_boot_inputs_t;
 typedef struct {
-    bool started, ready;
+    uint8_t phase;
+    uint32_t phase_start;
+    uint32_t session_start;
+    bool started, ready, recovered, mounted, timer_active;
 } wired_usb_boot_t;
 wired_usb_boot_action_t wired_usb_boot_step(wired_usb_boot_t *boot,
                                             const wired_usb_boot_inputs_t *in);
+// Mount/suspend latch: one mount forbids recovery for this Vbus session and
+// releases the timer. Cleared only when Vbus disappears.
+void wired_usb_boot_note_mounted(wired_usb_boot_t *boot);
+// tusb_init failed: return to the detach wait and retry later, no recovery used.
+void wired_usb_boot_init_failed(wired_usb_boot_t *boot, uint32_t now_ms);
 
 // Telemetry is sampled only after USB enumeration (mounted and not suspended)
 // and never while configuration is invalid. The 5 s cadence starts from the
