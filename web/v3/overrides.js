@@ -686,6 +686,7 @@ function syncDraftDefaults(){
 }
 function syncStateDefaultsFromLayout(layout,{baseline=false}={}){
  const d=layout?.hardware?.defaults||{};
+ if(!baseline && d.usb_mode)state.mode=d.usb_mode==='xinput'?'x':'hid';
  if(Number.isInteger(d.debounce_ms))state.debounce=validDebounce(d.debounce_ms);
  if(Number.isInteger(d.deep_sleep_min))state.sleep=validSleep(d.deep_sleep_min);
  if(baseline&&state.saved){state.saved.debounce=state.debounce;state.saved.sleep=state.sleep;}
