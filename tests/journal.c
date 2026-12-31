@@ -101,4 +101,5 @@ int main(int argc,char **argv)
     assert(universal_cfg_erase() && !universal_cfg_is_active());
     assert(!universal_cfg_load() && !universal_cfg_read(0,check,1));
     puts("1025 interrupted commits, wrap, partial words and erase passed");
+    return 0;
 }
