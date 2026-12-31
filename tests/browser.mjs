@@ -8,10 +8,16 @@ import { spawn } from 'node:child_process';
 import { checkUniversalBin, inspectUF2 } from '../web/uf2_pack.mjs';
 import { decodeProfile } from '../web/schema.mjs';
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+async function waitFor(page, predicate, timeout = 5000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    if (await page.evaluate(predicate)) return;
+    if (Date.now() >= deadline) throw Error('等待页面条件超时');
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
 try {
-  // The strict page CSP blocks Playwright's own eval-based waitForFunction polling;
-  // bypass it for the test harness only (the shipped HTML keeps its CSP).
-  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, offline: true, bypassCSP: true });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, offline: true });
   const errors = [];
   page.on('pageerror', (e) => {
     errors.push(e);
@@ -227,7 +233,7 @@ async function exerciseDevice(page) {
 // conversion, offline UF2/JSON export, and real WebHID write/read/monitor
 // against the host build of the firmware.
 async function exerciseV3(browser) {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, offline: true, bypassCSP: true });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, offline: true });
   const errors = [];
   page.on('pageerror', (e) => {
     errors.push(e);
@@ -238,6 +244,8 @@ async function exerciseV3(browser) {
   await copyFile('dist/web-configurator/hitbox-configurator-offline.html', file);
   const standalone = pathToFileURL(file).href;
   const requests = [];
+  let downloads = 0;
+  page.on('download', () => downloads++);
   page.on('request', (request) => {
     if (!request.url().startsWith('blob:')) requests.push(request.url());
   });
@@ -255,20 +263,37 @@ async function exerciseV3(browser) {
   await page.selectOption('#layout', '2');
   await page.waitForSelector('#modal[open]');
   await page.click('#modal [data-do=ok]');
-  await page.waitForFunction(() => document.querySelectorAll('.key').length === 17);
+  await waitFor(page, () => document.querySelectorAll('.key').length === 17);
   await page.selectOption('#layout', '0');
   await page.waitForSelector('#modal[open]');
   await page.click('#modal [data-do=ok]');
-  await page.waitForFunction(() => document.querySelectorAll('.key').length === 19);
+  await waitFor(page, () => document.querySelectorAll('.key').length === 19);
 
-  // Host/keyboard modes are preview-only and cannot write a v1 device.
-  await page.selectOption('#mode', 'ps4');
-  assert.match(await page.innerText('.preview'), /仅预览/);
-  assert.equal(await page.isDisabled('#apply'), true);
-  assert.match(await page.innerText('#dock'), /仅预览/);
-  await page.selectOption('#mode', 'km');
-  assert.match(await page.innerText('#dock'), /仅预览/);
+  // Host/keyboard modes are preview-only: they must block both device writes and UF2 export.
+  async function assertPreviewBlocked(mode) {
+    await page.selectOption('#mode', mode);
+    const notice = await page.innerText('.preview');
+    assert.match(notice, /仅预览/);
+    assert.match(notice, /不能写入 v1 设备或生成 UF2/);
+    assert.equal(await page.isDisabled('#apply'), true);
+    assert.match(await page.innerText('#dock'), /仅预览/);
+    const before = downloads;
+    await page.click('#menu summary');
+    await page.click('[data-do="uf2"]');
+    await page.waitForSelector('#modal[open]');
+    const blocked = await page.innerText('#modal');
+    assert.match(blocked, /无法生成离线 UF2/);
+    assert.match(blocked, /仅预览/);
+    await page.click('#modal [data-do="cancel"]');
+    await waitFor(page, () => !document.querySelector('#modal').open);
+    assert.equal(downloads, before);
+  }
+  await assertPreviewBlocked('ps4');
+  await assertPreviewBlocked('km');
+  // Preview state must not leak into normal mode: export/download path is available again.
   await page.selectOption('#mode', 'x');
+  assert.equal(await page.locator('.preview').count(), 0);
+  assert.equal(await page.innerText('#dock').then((t) => /仅预览/.test(t)), false);
 
   // Rebind LP (U11) to B in XInput: swaps with MP (U10) and must become A2/A1.
   await page.locator('.key[data-id="U11"]').click();
@@ -276,12 +301,12 @@ async function exerciseV3(browser) {
   await page.waitForSelector('#modal[open]');
   assert.match(await page.innerText('#modal'), /交换两个按键的输出/);
   await page.click('#modal [data-do=ok]');
-  await page.waitForFunction(() => !document.querySelector('#modal').open);
+  await waitFor(page, () => !document.querySelector('#modal').open);
   assert.equal(await page.inputValue('#binding'), 'B');
   await page.click('#dock [data-do=save]');
   await page.waitForSelector('#modal[open]');
   await page.click('#modal [data-do=replace]');
-  await page.waitForFunction(() => !document.querySelector('#modal').open);
+  await waitFor(page, () => !document.querySelector('#modal').open);
   assert.match(await page.innerText('#dock'), /本地已保存/);
 
   const app = await readFile('dist/v2_tx_nrf52840_universal/v2_tx_nrf52840_universal.bin');
@@ -331,17 +356,17 @@ async function exerciseV3(browser) {
 
   // Importing official JSON back and saving locally restores default mapping.
   await page.setInputFiles('#v3file', 'profiles/20cm_nrf.json');
-  await page.waitForFunction(() => document.querySelector('#binding')?.value === 'A');
+  await waitFor(page, () => document.querySelector('#binding')?.value === 'A');
   await page.click('#dock [data-do=save]');
   await page.waitForSelector('#modal[open]');
   await page.click('#modal [data-do=replace]');
-  await page.waitForFunction(() => !document.querySelector('#modal').open);
+  await waitFor(page, () => !document.querySelector('#modal').open);
 
   // 天刃星 Pro has no GPIO wiring: preview only, blocked for UF2/apply.
   await page.selectOption('#layout', '1');
   await page.waitForSelector('#modal[open]');
   await page.click('#modal [data-do=ok]');
-  await page.waitForFunction(() => document.querySelectorAll('.key').length === 22);
+  await waitFor(page, () => document.querySelectorAll('.key').length === 22);
   assert.match(await page.innerText('#dock'), /未分配 GPIO/);
   assert.equal(await page.isDisabled('#apply'), true);
   await page.click('#menu summary');
@@ -350,11 +375,11 @@ async function exerciseV3(browser) {
   assert.match(await page.innerText('#modal'), /无法生成离线 UF2/);
   assert.match(await page.innerText('#modal'), /未分配 GPIO/);
   await page.locator('#modal [data-do="cancel"]').first().click();
-  await page.waitForFunction(() => !document.querySelector('#modal').open);
+  await waitFor(page, () => !document.querySelector('#modal').open);
   await page.selectOption('#layout', '0');
   await page.waitForSelector('#modal[open]');
   await page.click('#modal [data-do=ok]');
-  await page.waitForFunction(() => document.querySelectorAll('.key').length === 19);
+  await waitFor(page, () => document.querySelectorAll('.key').length === 19);
 
   // Real WebHID transport against the C firmware host build.
   let device = spawn('build/journal_test', ['--hid']);
@@ -397,14 +422,14 @@ async function exerciseV3(browser) {
       });
     });
     await page.click('#connectBtn');
-    await page.waitForFunction(() => document.querySelector('#connStatus')?.textContent.includes('已连接'));
+    await waitFor(page, () => document.querySelector('#connStatus')?.textContent.includes('已连接'));
     assert.match(await page.innerText('#connectBtn'), /断开连接/);
 
     await page.locator('.key[data-id="U11"]').click();
     await page.selectOption('#binding', 'B');
     await page.waitForSelector('#modal[open]');
     await page.click('#modal [data-do=ok]');
-    await page.waitForFunction(() => !document.querySelector('#modal').open);
+    await waitFor(page, () => !document.querySelector('#modal').open);
     assert.equal(await page.isDisabled('#apply'), false);
     await page.click('#apply');
     await page.waitForSelector('#modal[open]');
@@ -412,15 +437,15 @@ async function exerciseV3(browser) {
     assert.match(applyText, /不会更改接收器 USB 输出模式/);
     assert.match(applyText, /A2/);
     await page.click('#modal [data-do=commit]');
-    await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('逐字节回读与校验完成'));
-    await page.waitForFunction(() => !document.querySelector('#modal').open);
+    await waitFor(page, () => document.querySelector('#toast')?.textContent.includes('逐字节回读与校验完成'));
+    await waitFor(page, () => !document.querySelector('#modal').open);
     assert.match(await page.innerText('#dock'), /与设备一致/);
     assert.equal(await page.isDisabled('#apply'), true);
 
     // Explicit read-back into the editor.
     await page.click('#menu summary');
     await page.click('[data-do="readDevice"]');
-    await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('已读取设备配置到编辑稿'));
+    await waitFor(page, () => document.querySelector('#toast')?.textContent.includes('已读取设备配置到编辑稿'));
     await page.locator('.key[data-id="U11"]').click();
     assert.equal(await page.inputValue('#binding'), 'B');
 
@@ -429,7 +454,7 @@ async function exerciseV3(browser) {
       const panel = document.querySelector('#system');
       if (panel) panel.open = true;
     });
-    await page.waitForFunction(() => document.querySelector('#reading')?.textContent.includes('3.810 V'));
+    await waitFor(page, () => document.querySelector('#reading')?.textContent.includes('3.810 V'));
     const reading = await page.innerText('#reading');
     assert.match(reading, /3\.810 V/);
     assert.match(reading, /约 65%/);
@@ -442,12 +467,12 @@ async function exerciseV3(browser) {
     await page.click('[data-do="view-1"]');
     await page.waitForSelector('#realInfo');
     await page.click('[data-do="monitor"]');
-    await page.waitForFunction(() => {
+    await waitFor(page, () => {
       const e = document.querySelector('#realInfo');
       return e && /真机/.test(e.textContent) && /F1/.test(e.textContent) && /FN1/.test(e.textContent);
     });
     await page.click('[data-do="monitor"]');
-    await page.waitForFunction(() =>
+    await waitFor(page, () =>
       Array.from(document.querySelectorAll('[data-do="monitor"]')).every((b) => !/停止真机监测/.test(b.textContent)),
     );
     await page.click('[data-do="view-4"]');
@@ -457,7 +482,7 @@ async function exerciseV3(browser) {
     await page.waitForSelector('.pins button[data-pin="P0.07"].on');
     assert.match(await page.innerText('#realInfo'), /真机/);
     await page.click('[data-do="monitor"]');
-    await page.waitForFunction(() =>
+    await waitFor(page, () =>
       Array.from(document.querySelectorAll('[data-do="monitor"]')).every((b) => !/停止真机监测/.test(b.textContent)),
     );
 
@@ -467,14 +492,14 @@ async function exerciseV3(browser) {
     await page.selectOption('#mode', 'hid');
     await page.locator('.key[data-id="U11"]').click();
     await page.click('[data-do="disable"]');
-    await page.waitForFunction(() => /禁用逻辑槽位/.test(document.querySelector('#dock')?.textContent || ''));
+    await waitFor(page, () => /禁用逻辑槽位/.test(document.querySelector('#dock')?.textContent || ''));
     assert.equal(await page.isDisabled('#apply'), true);
     await page.click('#menu summary');
     await page.click('[data-do="readDevice"]');
-    await page.waitForFunction(() => /与设备一致/.test(document.querySelector('#dock')?.textContent || ''));
+    await waitFor(page, () => /与设备一致/.test(document.querySelector('#dock')?.textContent || ''));
 
     await page.click('#connectBtn');
-    await page.waitForFunction(() => document.querySelector('#connStatus')?.textContent.includes('未连接'));
+    await waitFor(page, () => document.querySelector('#connStatus')?.textContent.includes('未连接'));
     assert.match(await page.innerText('#connectBtn'), /连接设备/);
 
     // Old firmware without command 0x08 falls back to legacy percentage only, never fake mV.
@@ -486,15 +511,15 @@ async function exerciseV3(browser) {
       if (panel) panel.open = true;
     });
     await page.click('#connectBtn');
-    await page.waitForFunction(() => document.querySelector('#connStatus')?.textContent.includes('已连接'));
-    await page.waitForFunction(() => document.querySelector('#reading')?.textContent.includes('87%'));
+    await waitFor(page, () => document.querySelector('#connStatus')?.textContent.includes('已连接'));
+    await waitFor(page, () => document.querySelector('#reading')?.textContent.includes('87%'));
     const legacyReading = await page.innerText('#reading');
     assert.match(legacyReading, /87%/);
     assert.match(legacyReading, /—/);
     assert.match(await page.innerText('#system'), /旧 WebHID 0x01|旧接口/);
     assert.equal(await page.locator('#curve polyline').count(), 0);
     await page.click('#connectBtn');
-    await page.waitForFunction(() => document.querySelector('#connStatus')?.textContent.includes('未连接'));
+    await waitFor(page, () => document.querySelector('#connStatus')?.textContent.includes('未连接'));
 
     assert.deepEqual(requests, [standalone]);
     assert.deepEqual(errors, []);

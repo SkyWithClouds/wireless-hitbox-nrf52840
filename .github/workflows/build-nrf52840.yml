@@ -178,6 +178,7 @@ jobs:
           fc-cache "$HOME/.local/share/fonts"
           npm install --ignore-scripts --no-save --no-package-lock playwright-core@1.51.1
           CHROME_BIN="$(command -v google-chrome)" node tests/browser.mjs
+          CHROME_BIN="$(command -v google-chrome)" node tests/browser_v3_review.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

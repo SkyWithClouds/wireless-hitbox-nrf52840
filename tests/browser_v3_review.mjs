@@ -6,6 +6,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 
+// Node-side bounded polling via page.evaluate keeps the shipped strict CSP intact.
+async function waitFor(page, predicate, timeout = 5000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    if (await page.evaluate(predicate)) return;
+    if (Date.now() >= deadline) throw Error('等待页面条件超时');
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 // Standalone regression coverage for the approved UI-review fixes:
 // 1) advanced debounce/sleep defaults survive import, local save, layout
 //    switching and export/write;
@@ -48,7 +58,7 @@ export async function exerciseV3Review(browser) {
 
     // Imported advanced defaults must be shown in the UI, exported and saved locally.
     await page.setInputFiles('#v3file', basePath);
-    await page.waitForFunction(
+    await waitFor(page, 
       () =>
         document.querySelector('#debounce')?.value === '8' &&
         document.querySelector('#sleep')?.value === '15',
@@ -58,7 +68,7 @@ export async function exerciseV3Review(browser) {
     assert.match(await page.innerText('#modal'), /按键消抖/);
     assert.match(await page.innerText('#modal'), /休眠时间/);
     await page.click('#modal [data-do="replace"]');
-    await page.waitForFunction(() => !document.querySelector('#modal').open);
+    await waitFor(page, () => !document.querySelector('#modal').open);
     assert.match(await page.innerText('#dock'), /本地已保存/);
 
     let [download] = await Promise.all([
@@ -76,13 +86,13 @@ export async function exerciseV3Review(browser) {
     await page.selectOption('#layout', '2');
     await page.waitForSelector('#modal[open]');
     await page.click('#modal [data-do=ok]');
-    await page.waitForFunction(() => document.querySelectorAll('.key').length === 17);
+    await waitFor(page, () => document.querySelectorAll('.key').length === 17);
     assert.equal(await page.inputValue('#debounce'), '5');
     assert.equal(await page.inputValue('#sleep'), '5');
     await page.selectOption('#layout', '0');
     await page.waitForSelector('#modal[open]');
     await page.click('#modal [data-do=ok]');
-    await page.waitForFunction(() => document.querySelectorAll('.key').length === 19);
+    await waitFor(page, () => document.querySelectorAll('.key').length === 19);
     assert.equal(await page.inputValue('#debounce'), '8');
     assert.equal(await page.inputValue('#sleep'), '15');
 
@@ -173,24 +183,24 @@ export async function exerciseV3Review(browser) {
       });
     });
     await page.click('#connectBtn');
-    await page.waitForFunction(() =>
+    await waitFor(page, () =>
       document.querySelector('#connStatus')?.textContent.includes('已连接'),
     );
     await page.click('#apply');
     await page.waitForSelector('#modal[open]');
     await page.click('#modal [data-do=commit]');
-    await page.waitForFunction(() =>
+    await waitFor(page, () =>
       document.querySelector('#toast')?.textContent.includes('逐字节回读与校验完成'),
     );
-    await page.waitForFunction(() => !document.querySelector('#modal').open);
-    await page.waitForFunction(() =>
+    await waitFor(page, () => !document.querySelector('#modal').open);
+    await waitFor(page, () =>
       document.querySelector('#dock')?.textContent.includes('与设备一致'),
     );
 
     // Read the device configuration back into the editor and re-export: defaults must persist.
     await page.click('#menu summary');
     await page.click('[data-do="readDevice"]');
-    await page.waitForFunction(() =>
+    await waitFor(page, () =>
       document.querySelector('#toast')?.textContent.includes('已读取设备配置到编辑稿'),
     );
     assert.equal(await page.inputValue('#debounce'), '8');
@@ -208,7 +218,7 @@ export async function exerciseV3Review(browser) {
 
     // Same keys and defaults, different hardware: must show a hardware diff and allow apply.
     await page.setInputFiles('#v3file', variantPath);
-    await page.waitForFunction(
+    await waitFor(page, 
       () =>
         /有 \d+ 项待应用/.test(document.querySelector('#dock')?.textContent || '') &&
         document.querySelector('#debounce')?.value === '8' &&
@@ -219,31 +229,31 @@ export async function exerciseV3Review(browser) {
     await page.waitForSelector('#modal[open]');
     assert.match(await page.innerText('#modal'), /硬件/);
     await page.locator('#modal [data-do="cancel"]').first().click();
-    await page.waitForFunction(() => !document.querySelector('#modal').open);
+    await waitFor(page, () => !document.querySelector('#modal').open);
     await page.click('#apply');
     await page.waitForSelector('#modal[open]');
     await page.click('#modal [data-do="commit"]');
-    await page.waitForFunction(() =>
+    await waitFor(page, () =>
       document.querySelector('#toast')?.textContent.includes('逐字节回读与校验完成'),
     );
-    await page.waitForFunction(() => !document.querySelector('#modal').open);
-    await page.waitForFunction(() =>
+    await waitFor(page, () => !document.querySelector('#modal').open);
+    await waitFor(page, () =>
       document.querySelector('#dock')?.textContent.includes('与设备一致'),
     );
 
     // Reconnect to a device whose config read fails: previous applied snapshot must be invalidated.
     await page.click('#connectBtn');
-    await page.waitForFunction(() =>
+    await waitFor(page, () =>
       document.querySelector('#connStatus')?.textContent.includes('未连接'),
     );
     await page.evaluate(() => {
       globalThis.__reviewUseFail = true;
     });
     await page.click('#connectBtn');
-    await page.waitForFunction(() =>
+    await waitFor(page, () =>
       document.querySelector('#connStatus')?.textContent.includes('已连接'),
     );
-    await page.waitForFunction(() =>
+    await waitFor(page, () =>
       document.querySelector('#toast')?.textContent.includes('读取配置失败'),
     );
     const dock = await page.innerText('#dock');
@@ -253,7 +263,7 @@ export async function exerciseV3Review(browser) {
     assert.match(dock, /写入设备配置/);
 
     await page.click('#connectBtn');
-    await page.waitForFunction(() =>
+    await waitFor(page, () =>
       document.querySelector('#connStatus')?.textContent.includes('未连接'),
     );
     assert.deepEqual(requests, [standalone]);
