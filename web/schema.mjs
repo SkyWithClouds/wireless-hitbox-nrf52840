@@ -142,6 +142,9 @@ export function validateProfile(p, pselresetMask = 0n) {
   const seenActions = new Set();
   for (const [i, k] of (p.keys || []).entries()) {
     if (seenActions.has(k.action)) issue(`keys[${i}].action`, `重复动作 ${k.action}`);
+    if (k.outputs && new Set(k.outputs).size !== k.outputs.length)
+      issue(`keys[${i}].outputs`, '组合键中同一个动作只能选一次');
+    if (!k.gpio && k.outputs?.length) issue(`keys[${i}].outputs`, '请先为组合键分配引脚');
     seenActions.add(k.action);
   }
   const h = p.hardware || {};
@@ -257,6 +260,15 @@ export function encodeHardware(p) {
   dv.setUint16(80, h.battery.divider_den || 0, true);
   out[82] = h.defaults.debounce_ms;
   out[83] = h.defaults.deep_sleep_min;
+  const xinput = h.defaults.usb_mode === 'xinput';
+  if (xinput || p.keys.some(k => k.outputs && (k.outputs.length !== 1 || k.outputs[0] !== k.action))) {
+    out.set([0x58, 1, Number(xinput), 0], 84);
+    for (const k of p.keys) {
+      if (!k.gpio) continue;
+      const mask = (k.outputs ?? [k.action]).reduce((bits, a) => bits | (1 << slots.get(a)), 0);
+      dv.setUint32(88 + 4 * slots.get(k.action), mask, true);
+    }
+  }
   return out;
 }
 
@@ -364,6 +376,15 @@ export function decodeProfile(payload) {
   for (const group of [result.hardware.selector, result.hardware.battery]) {
     for (const [name, value] of Object.entries(group))
       if (value === undefined || (name.endsWith('_mv') && !value)) delete group[name];
+  }
+  if (hw[84] === 0x58 && hw[85] === 1) {
+    result.hardware.defaults.usb_mode = hw[86] ? 'xinput' : 'hid';
+    for (const key of result.keys) {
+      const slot = actions.indexOf(key.action);
+      const bits = v.getUint32(88 + slot * 4, true);
+      if (key.gpio && bits !== (1 << slot))
+        key.outputs = actions.filter((_, i) => bits & (1 << i));
+    }
   }
   const encoded = encodeHardware(result);
   if (encoded.some((b, i) => hw[i] !== b)) throw Error('布局与设备硬件块不匹配，已中止还原');

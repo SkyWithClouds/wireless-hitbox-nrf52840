@@ -65,7 +65,7 @@ markup = replaceOnce(
 markup = replaceOnce(
   markup,
   `<footer class="row"><span>Hitbox nRF52840 · 本地交互原型，不连接真实设备</span><span id="store"></span></footer>`,
-  `<footer class="row"><span>Hitbox nRF52840 · 离线配置器 v3 · 通过 WebHID 连接真实设备（v1 逻辑动作与固定输出表；CAFE:5285 有线实机协议为 Generic HID，XInput 仅映射参考）</span><span id="store"></span></footer>`,
+  `<footer class="row"><span>Hitbox nRF52840 · 离线配置器 v3 · 通过 WebHID 连接真实设备（XInput + WebHID CAFE:5286 / HID + WebHID CAFE:5285；映射与 usb_mode 写入后重新插拔生效）</span><span id="store"></span></footer>`,
 );
 markup = replaceOnce(
   markup,
@@ -86,6 +86,12 @@ css += `
 #realInfo{min-height:18px;overflow-wrap:anywhere}
 .wiredNotice{margin-bottom:14px;padding:11px 14px;border:1px solid #9bd7bd;border-radius:6px;background:#eaf8f1;color:#11623f;font-size:14px;font-weight:600;line-height:1.55}
 .wiredNotice.warn{border-color:#f1cd8b;background:#fff6e5;color:#8a4d00}
+.comboBox{margin:10px 0;padding:10px;border:1px solid var(--line);border-radius:6px;background:var(--soft)}
+.comboGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px 10px;max-height:210px;overflow:auto;margin-top:7px}
+.combo-item{font-size:13px;line-height:1.35}
+.comboChips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.combo-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 4px 3px 8px;border:1px solid var(--line);border-radius:999px;background:#fff;font-size:12px}
+.combo-chip button{border:0;background:transparent;color:var(--danger);cursor:pointer;font-size:15px;line-height:1;padding:0 4px}
 @media(max-width:800px){#connStatus{display:block;max-width:38vw;font-size:12px}}
 `;
 
@@ -107,7 +113,7 @@ const append = blocks.filter((b) => b.kind === 'append').map((b) => b.code).join
 
 js = `import { actions, gpioName, validateProfile, decodeProfile } from '../schema.mjs';
 import { completeUF2 } from '../uf2_pack.mjs';
-import { modes, defaults, outputs, previewModes, dirs, dirLabels, hid, xinput, km, keyboard, HID_MAPPING_VERSION, migrateV3State } from './tables.mjs';
+import { modes, defaults, outputs, previewModes, dirs, dirLabels, hid, xinput, km, keyboard, HID_MAPPING_VERSION, migrateV3State, normalizeOutputs, usbModeForMode, usbModeLabel } from './tables.mjs';
 import { v1ProfileToLayout, convertDraftToProfile, DEFAULT_HARDWARE, profileSummary } from './compat.mjs';
 import { V3Device, registerTelemetryProvider } from './transport.mjs';
 ` + js;
@@ -173,7 +179,12 @@ try{const x=JSON.parse(localStorage.getItem(storageKey));if(x?.library?.[x.idx]?
 js = replaceOnce(
   js,
   "let mapping=hw?k.gpio||'未接':output(k).replace('Button ','B').replace('十字键 ','');",
-  "let mapping=hw?k.gpio||'未接':output(k).replace('Button ','B').replace('十字键 ','').replace('方向帽 ','');",
+  "let mapping=hw?k.gpio||'未接':output(k).replaceAll('Button ','B').replaceAll('十字键 ','').replaceAll('方向帽 ','');",
+);
+js = replaceOnce(
+  js,
+  "const code=k=>draft.maps[modeOf(k)][k.id]||'禁用';",
+  "const code=k=>{const list=normalizeOutputs(draft.maps[modeOf(k)]?.[k.id]);return list.join(' + ')||'禁用';};",
 );
 js = replaceOnce(
   js,
@@ -184,6 +195,9 @@ js = replaceOnce(
   js,
   'const fromDevice=()=>changes(applied,snapshot());',
   `const fromDevice=()=>{if(!applied?.layout)return [];const rows=layoutRows(applied.layout,draft,applied.options,state),prefs=[];
+ const appliedUsb=applied?.profile?.hardware?.defaults?.usb_mode||(applied?.options?.mode==='x'?'xinput':'hid');
+ const currentUsb=usbModeForMode(state.mode);
+ if(appliedUsb!==currentUsb)prefs.push(['USB 模式',usbModeLabel(appliedUsb),usbModeLabel(currentUsb)]);
  if(applied.options?.debounce!==state.debounce)prefs.push(['按键消抖',valueName('debounce',applied.options?.debounce),valueName('debounce',state.debounce)]);
  if(applied.options?.sleep!==state.sleep)prefs.push(['休眠时间',valueName('sleep',applied.options?.sleep),valueName('sleep',state.sleep)]);
  return [...prefs,...rows];};`,

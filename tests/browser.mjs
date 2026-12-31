@@ -38,7 +38,7 @@ try {
   await page.waitForSelector('.key');
   assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(244, 246, 249)');
   assert.equal(await page.locator('script[src],link[rel=stylesheet]').count(), 0);
-  assert.equal(await page.locator('.key').count(), 19);
+  assert.equal(await page.locator('.key').count(), 18);
   await mkdir('dist/configured', { recursive: true });
   const app = await readFile('dist/v2_tx_nrf52840_universal/v2_tx_nrf52840_universal.bin');
   const blocks = Math.ceil(app.length / 256);
@@ -100,11 +100,11 @@ try {
   await page.selectOption('#rows [aria-label="U11 action"]', 'A2');
   assert.equal(await page.inputValue('[data-key=action]'), 'A2');
   await page.click('#undo');
-  assert.equal(await page.inputValue('[data-key=action]'), 'A1');
+  assert.equal(await page.inputValue('[data-key=action]'), 'A3');
   await page.click('#redo');
   assert.equal(await page.inputValue('[data-key=action]'), 'A2');
   await page.click('#restore');
-  assert.equal(await page.inputValue('[data-key=action]'), 'A1');
+  assert.equal(await page.inputValue('[data-key=action]'), 'A3');
   await page.click('[data-view=viewer]');
   assert.equal(await page.locator('#pads button').count(), 48);
   await page.click('[data-view=layout]');
@@ -147,7 +147,7 @@ try {
   await exerciseDevice(page);
   assert.deepEqual(requests, [standalone]);
   assert.deepEqual(errors, []);
-  console.log('Offline Chromium: 19/17 keys, conflict, mobile and bundled UF2 export passed');
+  console.log('Offline Chromium: 18/17 keys, conflict, mobile and bundled UF2 export passed');
   await exerciseV3(browser);
 } finally {
   await browser.close();
@@ -253,7 +253,7 @@ async function exerciseV3(browser) {
   page.setDefaultTimeout(5000);
   await page.waitForSelector('.key');
   assert.equal(await page.locator('script[src],link[rel=stylesheet]').count(), 0);
-  assert.equal(await page.locator('.key').count(), 19);
+  assert.equal(await page.locator('.key').count(), 18);
   assert.equal(await page.locator('#connection').count(), 0);
   assert.match(await page.innerText('#connStatus'), /设备未连接/);
   assert.ok(await page.evaluate(() => (globalThis.__hitboxAdvancedHtmlB64 || '').length > 1000));
@@ -267,7 +267,7 @@ async function exerciseV3(browser) {
   await page.selectOption('#layout', '0');
   await page.waitForSelector('#modal[open]');
   await page.click('#modal [data-do=ok]');
-  await waitFor(page, () => document.querySelectorAll('.key').length === 19);
+  await waitFor(page, () => document.querySelectorAll('.key').length === 18);
 
   // Host/keyboard modes are preview-only: they must block both device writes and UF2 export.
   async function assertPreviewBlocked(mode) {
@@ -295,13 +295,13 @@ async function exerciseV3(browser) {
   assert.equal(await page.locator('.preview').count(), 0);
   assert.equal(await page.innerText('#dock').then((t) => /仅预览/.test(t)), false);
 
-  // Rebind LP (U11) to B in XInput: swaps with MP (U10) and must become A2/A1.
+  // LP and MK can share B without swapping either physical switch.
   await page.locator('.key[data-id="U11"]').click();
   await page.selectOption('#binding', 'B');
-  await page.waitForSelector('#modal[open]');
-  assert.match(await page.innerText('#modal'), /交换两个按键的输出/);
-  await page.click('#modal [data-do=ok]');
-  await waitFor(page, () => !document.querySelector('#modal').open);
+  assert.equal(await page.locator('#modal[open]').count(), 0);
+  await page.locator('.combo-out[value="X"]').check();
+  assert.equal(await page.locator('.combo-out:checked').count(), 2);
+  await page.locator('.combo-out[value="X"]').uncheck();
   assert.equal(await page.inputValue('#binding'), 'B');
   await page.click('#dock [data-do=save]');
   await page.waitForSelector('#modal[open]');
@@ -334,9 +334,11 @@ async function exerciseV3(browser) {
   const official20 = JSON.parse(await readFile('profiles/20cm_nrf.json', 'utf8'));
   const original = Object.fromEntries(official20.keys.map((k) => [k.id, k]));
   const convertedById = Object.fromEntries(converted.keys.map((k) => [k.id, k]));
-  assert.equal(converted.keys.length, 19);
-  assert.equal(convertedById.U11.action, 'A2');
-  assert.equal(convertedById.U10.action, 'A1');
+  assert.equal(converted.keys.length, 18);
+  assert.deepEqual(convertedById.U11.outputs,['A2']);
+  assert.equal(convertedById.U10.action, 'A4');
+  assert.equal(convertedById.U14.action, 'A2');
+  assert.equal(converted.hardware.defaults.usb_mode, 'xinput');
   for (const key of official20.keys) {
     if (key.id === 'U11' || key.id === 'U10') continue;
     assert.equal(convertedById[key.id].action, key.action);
@@ -352,11 +354,12 @@ async function exerciseV3(browser) {
   ]);
   const exported = JSON.parse(await readFile(await jsonDownload.path(), 'utf8'));
   assert.equal(exported.schema, 'hitbox-profile/v1');
-  assert.equal(exported.keys.find((k) => k.id === 'U11').action, 'A2');
+  assert.deepEqual(exported.keys.find((k) => k.id === 'U11').outputs, ['A2']);
 
   // Importing official JSON back and saving locally restores default mapping.
   await page.setInputFiles('#v3file', 'profiles/20cm_nrf.json');
-  await waitFor(page, () => document.querySelector('#binding')?.value === 'A');
+  await page.locator('.key[data-id="U11"]').click();
+  await waitFor(page, () => document.querySelector('#binding')?.value === 'X');
   await page.click('#dock [data-do=save]');
   await page.waitForSelector('#modal[open]');
   await page.click('#modal [data-do=replace]');
@@ -379,7 +382,7 @@ async function exerciseV3(browser) {
   await page.selectOption('#layout', '0');
   await page.waitForSelector('#modal[open]');
   await page.click('#modal [data-do=ok]');
-  await waitFor(page, () => document.querySelectorAll('.key').length === 19);
+  await waitFor(page, () => document.querySelectorAll('.key').length === 18);
 
   // Real WebHID transport against the C firmware host build.
   let device = spawn('build/journal_test', ['--hid']);
@@ -427,9 +430,8 @@ async function exerciseV3(browser) {
 
     await page.locator('.key[data-id="U11"]').click();
     await page.selectOption('#binding', 'B');
-    await page.waitForSelector('#modal[open]');
-    await page.click('#modal [data-do=ok]');
-    await waitFor(page, () => !document.querySelector('#modal').open);
+    await page.locator('.combo-out[value="X"]').check();
+    assert.equal(await page.locator('.combo-out:checked').count(), 2);
     assert.equal(await page.isDisabled('#apply'), false);
     await page.click('#apply');
     await page.waitForSelector('#modal[open]');
@@ -447,7 +449,7 @@ async function exerciseV3(browser) {
     await page.click('[data-do="readDevice"]');
     await waitFor(page, () => document.querySelector('#toast')?.textContent.includes('已读取设备配置到编辑稿'));
     await page.locator('.key[data-id="U11"]').click();
-    assert.equal(await page.inputValue('#binding'), 'B');
+    assert.deepEqual(await page.locator('.combo-out:checked').evaluateAll(els=>els.map(el=>el.value).sort()),['B','X']);
 
     // Versioned telemetry reports real mV, percent, validity, source and sample age.
     await page.evaluate(() => {
@@ -486,14 +488,13 @@ async function exerciseV3(browser) {
       Array.from(document.querySelectorAll('[data-do="monitor"]')).every((b) => !/停止真机监测/.test(b.textContent)),
     );
 
-    // Disabling a key is unrepresentable in the fixed Generic HID table:
-    // it must be blocked with an explicit message, never silently dropped.
+    // Disabling a key uses a zero mask and leaves the GPIO assigned.
     await page.click('[data-do="view-0"]');
     await page.selectOption('#mode', 'hid');
     await page.locator('.key[data-id="U11"]').click();
     await page.click('[data-do="disable"]');
-    await waitFor(page, () => /禁用逻辑槽位/.test(document.querySelector('#dock')?.textContent || ''));
-    assert.equal(await page.isDisabled('#apply'), true);
+    assert.equal(await page.locator('.combo-out:checked').count(),0);
+    assert.equal(await page.isDisabled('#apply'), false);
     await page.click('#menu summary');
     await page.click('[data-do="readDevice"]');
     await waitFor(page, () => /与设备一致/.test(document.querySelector('#dock')?.textContent || ''));

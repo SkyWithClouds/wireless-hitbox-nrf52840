@@ -14,6 +14,7 @@ export const TELEMETRY_LENGTH = 16;
 // Composite wired firmware uses a new PID so Windows cannot reuse a cached
 // single-interface configuration; old CAFE:5284 devices remain selectable.
 export const HID_DEVICE_FILTERS = [
+  { vendorId: 0xcafe, productId: 0x5286, usagePage: 0xff00, usage: 1 },
   { vendorId: 0xcafe, productId: 0x5285, usagePage: 0xff00, usage: 1 },
   { vendorId: 0xcafe, productId: 0x5284, usagePage: 0xff00, usage: 1 },
 ];
@@ -132,6 +133,8 @@ export class HitboxHID {
     return result;
   }
   async writeConfig(payload) {
+    if (payload[84] === 0x58 && this.info?.[0] === 1 && this.info[1] === 0)
+      throw Error('请先升级键盘固件，再写入组合键、重复映射或 XInput 配置。');
     if (payload.length < 256 || payload.length > 4064) throw Error('配置长度超限');
     const begin = new Uint8Array(7),
       v = new DataView(begin.buffer);

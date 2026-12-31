@@ -230,6 +230,7 @@
           ],
           "additionalProperties": false,
           "properties": {
+            "usb_mode": { "enum": ["hid", "xinput"] },
             "socd": {
               "const": "neutral"
             },
@@ -390,6 +391,7 @@
           "gpio": {
             "$ref": "#/$defs/nullableGpio"
           },
+          "outputs": { "type": "array", "maxItems": 23, "uniqueItems": true, "items": { "enum": ["UP", "DOWN", "LEFT", "RIGHT", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10", "A11", "A12", "A13", "A14", "F1", "F2", "F3", "F4", "F5"] } },
           "action": {
             "enum": [
               "UP",

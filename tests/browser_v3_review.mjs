@@ -64,10 +64,10 @@ export async function exerciseV3Review(browser) {
       Object.fromEntries(options.map((o) => [o.value, o.textContent])),
     );
     assert.match(modeLabels.hid, /Generic HID/);
-    assert.match(modeLabels.hid, /有线/);
-    assert.match(modeLabels.hid, /接收器/);
+    assert.match(modeLabels.hid, /5285/);
+    assert.match(modeLabels.x, /5286/);
     assert.match(modeLabels.x, /XInput/);
-    assert.match(modeLabels.x, /仅映射参考/);
+    assert.doesNotMatch(modeLabels.x, /仅映射参考/);
     await page.selectOption('#mode', 'hid');
     const hidSettings = await page.innerText('.topSettings');
     assert.match(hidSettings, /Generic HID/);
@@ -75,12 +75,12 @@ export async function exerciseV3Review(browser) {
     assert.match(hidSettings, /Button 1–14/);
     assert.match(hidSettings, /F1–F5/);
     assert.match(hidSettings, /Button 15–19/);
-    await page.locator('.key[data-id="U5"]').click();
+    await page.locator('.key[data-id="U1"]').click();
     assert.equal(await page.inputValue('#binding'), '方向帽 上');
     assert.deepEqual(await page.$$eval('#binding option', (els) => els.map((e) => e.value)), [...hid, '禁用']);
     await page.locator('.key[data-id="U4"]').click();
     assert.equal(await page.inputValue('#binding'), '方向帽 下');
-    await page.locator('.key[data-id="U11"]').click();
+    await page.locator('.key[data-id="U15"]').click();
     assert.equal(await page.inputValue('#binding'), 'Button 1');
     await page.locator('.key[data-id="U16"]').click();
     assert.equal(await page.inputValue('#binding'), 'Button 12');
@@ -93,8 +93,8 @@ export async function exerciseV3Review(browser) {
     await page.click('[data-do="view-1"]');
     await page.waitForSelector('#latch');
     await page.check('#latch');
-    await page.locator('.key[data-id="U11"]').click();
-    await page.locator('.key[data-id="U10"]').click();
+    await page.locator('.key[data-id="U15"]').click();
+    await page.locator('.key[data-id="U14"]').click();
     await waitFor(
       page,
       () =>
@@ -106,7 +106,7 @@ export async function exerciseV3Review(browser) {
     assert.match(together, /Button 2/);
     assert.doesNotMatch(together, /相反方向回中/);
     await page.click('[data-do="release"]');
-    await page.locator('.key[data-id="U5"]').click();
+    await page.locator('.key[data-id="U1"]').click();
     await page.locator('.key[data-id="U4"]').click();
     await waitFor(page, () => /相反方向回中/.test(document.querySelector('#feedback')?.textContent || ''));
     const opposite = await page.innerText('#feedback');
@@ -116,7 +116,7 @@ export async function exerciseV3Review(browser) {
     await page.click('[data-do="view-0"]');
 
     // Clicking a mapping and exporting JSON preserves the logical action numbering.
-    await page.locator('.key[data-id="U11"]').click();
+    await page.locator('.key[data-id="U15"]').click();
     await page.selectOption('#binding', 'Button 14');
     await waitFor(page, () => document.querySelector('#binding')?.value === 'Button 14');
     assert.equal(await page.locator('#modal[open]').count(), 0);
@@ -128,9 +128,9 @@ export async function exerciseV3Review(browser) {
       })(),
     ]);
     const clickExported = JSON.parse(await readFile(await clickDownload.path(), 'utf8'));
-    assert.equal(clickExported.keys.find((k) => k.id === 'U11').action, 'A14');
-    assert.equal(clickExported.keys.find((k) => k.id === 'U10').action, 'A2');
-    assert.equal(clickExported.keys.find((k) => k.id === 'U5').action, 'UP');
+    assert.equal(clickExported.keys.find((k) => k.id === 'U15').outputs[0], 'A14');
+    assert.equal(clickExported.keys.find((k) => k.id === 'U14').action, 'A2');
+    assert.equal(clickExported.keys.find((k) => k.id === 'U1').action, 'UP');
     assert.equal(clickExported.keys.find((k) => k.id === 'SW3').action, 'F1');
 
     // Legacy local storage: keep real logical actions, migrate layouts and draft once.
@@ -139,8 +139,8 @@ export async function exerciseV3Review(browser) {
       const index = actions.indexOf(key.action);
       oldLayout.maps.hid[key.id] = index >= 0 ? legacyHid[index] : '禁用';
     }
-    oldLayout.maps.hid.U11 = 'Button 6';
-    oldLayout.maps.hid.U10 = 'Button 5';
+    oldLayout.maps.hid.U15 = 'Button 6';
+    oldLayout.maps.hid.U14 = 'Button 5';
     const oldLayoutB = JSON.parse(JSON.stringify(oldLayout));
     oldLayoutB.name = '旧存档副本';
     const oldState = {
@@ -168,11 +168,11 @@ export async function exerciseV3Review(browser) {
     ]);
     await page.reload();
     await page.waitForSelector('.key');
-    await page.locator('.key[data-id="U11"]').click();
+    await page.locator('.key[data-id="U15"]').click();
     assert.equal(await page.inputValue('#binding'), 'Button 2');
-    await page.locator('.key[data-id="U10"]').click();
+    await page.locator('.key[data-id="U14"]').click();
     assert.equal(await page.inputValue('#binding'), 'Button 1');
-    await page.locator('.key[data-id="U5"]').click();
+    await page.locator('.key[data-id="U1"]').click();
     assert.equal(await page.inputValue('#binding'), '方向帽 上');
     await page.locator('.key[data-id="SW3"]').click();
     assert.equal(await page.inputValue('#binding'), 'Button 15');
@@ -183,14 +183,14 @@ export async function exerciseV3Review(browser) {
     // Reload again without clearing storage: migration must not run twice.
     await page.reload();
     await page.waitForSelector('.key');
-    await page.locator('.key[data-id="U11"]').click();
+    await page.locator('.key[data-id="U15"]').click();
     assert.equal(await page.inputValue('#binding'), 'Button 2');
     // Saved library layouts are migrated as well as the draft.
     await page.selectOption('#layout', '1');
     await page.waitForSelector('#modal[open]');
     await page.click('#modal [data-do=ok]');
-    await waitFor(page, () => document.querySelectorAll('.key').length === 19);
-    await page.locator('.key[data-id="U11"]').click();
+    await waitFor(page, () => document.querySelectorAll('.key').length === 18);
+    await page.locator('.key[data-id="U15"]').click();
     assert.equal(await page.inputValue('#binding'), 'Button 2');
     const [oldDownload] = await Promise.all([
       page.waitForEvent('download'),
@@ -200,8 +200,8 @@ export async function exerciseV3Review(browser) {
       })(),
     ]);
     const oldExported = JSON.parse(await readFile(await oldDownload.path(), 'utf8'));
-    assert.equal(oldExported.keys.find((k) => k.id === 'U11').action, 'A2');
-    assert.equal(oldExported.keys.find((k) => k.id === 'U10').action, 'A1');
+    assert.equal(oldExported.keys.find((k) => k.id === 'U15').outputs[0], 'A2');
+    assert.equal(oldExported.keys.find((k) => k.id === 'U14').outputs[0], 'A1');
     assert.equal(oldExported.keys.find((k) => k.id === 'SW3').action, 'F1');
 
     // Restore a clean page for the existing defaults/device tests below.
@@ -249,7 +249,7 @@ export async function exerciseV3Review(browser) {
     await page.selectOption('#layout', '0');
     await page.waitForSelector('#modal[open]');
     await page.click('#modal [data-do=ok]');
-    await waitFor(page, () => document.querySelectorAll('.key').length === 19);
+    await waitFor(page, () => document.querySelectorAll('.key').length === 18);
     assert.equal(await page.inputValue('#debounce'), '8');
     assert.equal(await page.inputValue('#sleep'), '15');
 
@@ -355,13 +355,9 @@ export async function exerciseV3Review(browser) {
     );
     const wiredNotice = await page.innerText('#wiredNotice');
     assert.match(wiredNotice, /5285/);
-    assert.match(wiredNotice, /实际有线协议/);
-    assert.match(wiredNotice, /Generic HID/);
-    assert.match(wiredNotice, /Button 1–14/);
-    assert.match(wiredNotice, /Button 15–19/);
-    assert.match(wiredNotice, /XInput 仅作映射参考/);
-    assert.doesNotMatch(wiredNotice, /游戏模式/);
-    assert.match(await page.innerText('#connStatus'), /实际有线协议 Generic HID/);
+    assert.match(wiredNotice, /HID/);
+    assert.doesNotMatch(wiredNotice, /仅作映射参考/);
+    assert.match(await page.innerText('#connStatus'), /HID/);
     await page.click('#apply');
     await page.waitForSelector('#modal[open]');
     await page.click('#modal [data-do=commit]');

@@ -25,7 +25,7 @@ for (const name of ['20cm_nrf.json', 'promicro_17key.json'])
 test('built-in profiles pass shared hardware validation and retain required dimensions', () => {
   assert.deepEqual(
     profiles.map((p) => p.keys.length),
-    [19, 17],
+    [18, 17],
   );
   assert.equal(profiles[0].layout.board.width, 200);
   assert.equal(profiles[0].layout.board.height, 100);
@@ -120,9 +120,9 @@ test('v3 Generic HID rebinding exports the matching logical action', () => {
     0n,
   );
   assert.equal(conv.canWrite, true, conv.issues.join('\n'));
-  assert.equal(conv.profile.keys.find((k) => k.id === 'U11').action, 'A14');
-  assert.equal(conv.profile.keys.find((k) => k.id === 'U10').action, 'A2');
-  assert.equal(conv.profile.keys.find((k) => k.id === 'U5').action, 'UP');
+  assert.deepEqual(bound(conv.profile, 'U11'), ['A14']);
+  assert.deepEqual(bound(conv.profile, 'U10'), ['A4']);
+  assert.equal(conv.profile.keys.find((k) => k.id === 'U1').action, 'UP');
   assert.equal(conv.profile.keys.find((k) => k.id === 'SW3').action, 'F1');
 });
 
@@ -151,7 +151,7 @@ test('legacy v3 local data migrates Generic HID bindings once without shifting l
   assert.equal(migrateV3State(state), true);
   assert.equal(state.hidMappingVersion, HID_MAPPING_VERSION);
   assert.equal(state.applied.layout.maps.hid.U11, 'Button 2');
-  assert.equal(state.draft.maps.hid.U5, '方向帽 上');
+  assert.equal(state.draft.maps.hid.U1, '方向帽 上');
   assert.equal(state.draft.maps.hid.U11, 'Button 2');
   assert.equal(state.draft.maps.hid.U10, 'Button 1');
   assert.equal(state.draft.maps.hid.U16, 'Button 12');
@@ -163,9 +163,9 @@ test('legacy v3 local data migrates Generic HID bindings once without shifting l
     0n,
   );
   assert.equal(conv.canWrite, true, conv.issues.join('\n'));
-  assert.equal(conv.profile.keys.find((k) => k.id === 'U11').action, 'A2');
-  assert.equal(conv.profile.keys.find((k) => k.id === 'U10').action, 'A1');
-  assert.equal(conv.profile.keys.find((k) => k.id === 'U5').action, 'UP');
+  assert.deepEqual(bound(conv.profile, 'U11'), ['A2']);
+  assert.deepEqual(bound(conv.profile, 'U10'), ['A1']);
+  assert.equal(conv.profile.keys.find((k) => k.id === 'U1').action, 'UP');
   assert.equal(conv.profile.keys.find((k) => k.id === 'SW3').action, 'F1');
   const before = JSON.stringify(state.draft.maps.hid);
   assert.equal(migrateV3State(state), false);
@@ -459,13 +459,14 @@ test('WebHID filters accept composite and legacy PIDs via vendor usage collectio
   assert.deepEqual(
     HID_DEVICE_FILTERS.map((f) => [f.vendorId, f.productId, f.usagePage, f.usage]),
     [
+      [0xcafe, 0x5286, 0xff00, 1],
       [0xcafe, 0x5285, 0xff00, 1],
       [0xcafe, 0x5284, 0xff00, 1],
     ],
   );
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   try {
-    for (const pid of [0x5285, 0x5284]) {
+    for (const pid of [0x5286, 0x5285, 0x5284]) {
       let requested = null;
       const host = new HitboxHID();
       Object.defineProperty(host, 'device', {
@@ -673,4 +674,34 @@ test('v3 transport falls back to legacy percentage when command 0x08 is unsuppor
   assert.equal(legacy.rawMillivolts, null);
   assert.equal(legacy.calibratedMillivolts, null);
   assert.equal(legacy.sampleAgeSec, null);
+});
+
+function bound(p,id) {
+  const k=p.keys.find(k=>k.id===id);
+  return k.outputs ?? [k.action];
+}
+test('18 physical switches follow the requested XInput map',()=>{
+  const p=profiles[0];
+  assert.equal(p.hardware.defaults.usb_mode,'xinput');
+  assert.deepEqual(Object.fromEntries(p.keys.map(k=>[k.gpio, defaults.x[actions.indexOf(k.action)]])),{
+    'P0.29':'十字键 上','P1.15':'十字键 下','P1.13':'十字键 左','P0.31':'十字键 右',
+    'P0.20':'X','P1.00':'Y','P0.24':'RB','P0.22':'LB','P0.09':'A','P1.06':'B',
+    'P1.04':'RT','P0.11':'LT','P0.02':'LS','P1.11':'RS','P0.10':'LY+',
+    'P0.06':'Start','P0.08':'Back','P0.17':'Guide'
+  });
+});
+test('shared buttons, chords, disabled and legacy inputs survive flash encoding',()=>{
+  const p=structuredClone(profiles[0]);
+  p.keys[0].outputs=['A1','A3','A12'];
+  p.keys[1].outputs=['A1'];
+  p.keys[2].outputs=[];
+  const hw=encodeHardware(p);
+  assert.deepEqual([...hw.slice(84,88)],[88,1,1,0]);
+  assert.equal(new DataView(hw.buffer).getUint32(88,true),0x8050);
+  const decoded=decodeProfile(Uint8Array.of(...hw,...layoutMetadata(p)));
+  for(let i=0;i<3;i++)assert.deepEqual(decoded.keys[i].outputs,p.keys[i].outputs);
+  assert.deepEqual(encodeHardware(decoded),hw);
+  p.keys[0].outputs=['A1','A1'];
+  assert.throws(()=>encodeHardware(p));
+  assert.ok(encodeHardware(profiles[1]).slice(84).every(b=>b===0));
 });

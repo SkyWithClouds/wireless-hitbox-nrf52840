@@ -32,7 +32,7 @@ void hid_request(const uint8_t *request,uint16_t size,const monitor_t *live)
     switch(cmd){
     case 0x01:{
         if(len){send_response(cmd,seq,ST_ERR_LEN,NULL,0);break;}
-        out[n++]=1;out[n++]=0;out[n++]=0;put16(out+n,CONFIG_SCHEMA_VER);n+=2;
+        out[n++]=1;out[n++]=1;out[n++]=0;put16(out+n,CONFIG_SCHEMA_VER);n+=2;
         out[n++]=universal_cfg_is_active()?1:0;put32(out+n,universal_cfg_generation());n+=4;
         put16(out+n,CONFIG_HW_LEN);n+=2;put16(out+n,universal_cfg_layout_length());n+=2;
         put16(out+n,CONFIG_PAGE_SIZE);n+=2;put32(out+n,game_network.base);n+=4;

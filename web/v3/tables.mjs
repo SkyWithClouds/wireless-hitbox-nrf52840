@@ -91,14 +91,26 @@ export const keyboard = [
   '鼠标右移',
 ];
 export const modes = {
-  x: 'XInput（仅映射参考）',
+  x: 'XInput（CAFE:5286）',
   ps4: 'PS4',
   ps5: 'PS5',
   ps3: 'PS3',
   sw: 'Nintendo Switch',
-  hid: 'Generic HID（有线：方向帽+Button 1–19；接收器：Button 1–23）',
+  hid: 'Generic HID（CAFE:5285）',
   km: '键盘',
 };
+// Normalize a per-key binding (legacy string or array) to a unique list of
+// selected outputs. '禁用' and empty selections mean no output.
+export function normalizeOutputs(value) {
+  const list = Array.isArray(value) ? value : typeof value === 'string' ? [value] : [];
+  return [...new Set(list.filter((item) => typeof item === 'string' && item && item !== '禁用'))];
+}
+export function usbModeForMode(mode) {
+  return mode === 'x' ? 'xinput' : 'hid';
+}
+export function usbModeLabel(mode) {
+  return mode === 'xinput' ? 'XInput' : 'HID';
+}
 const ps = [...xinput.slice(0, 4), '×', '○', '□', '△', 'L1', 'R1', 'L2', 'R2', 'L3', 'R3', 'LX+', 'LY+', 'RX+', 'RY+', 'Options', 'Share', 'PS', '触摸板', '禁用'];
 const sw = [...xinput.slice(0, 4), 'B', 'A', 'Y', 'X', 'L', 'R', 'ZL', 'ZR', 'LS', 'RS', 'LX+', 'LY+', 'RX+', 'RY+', '+', '−', 'Home', '截图', '禁用'];
 export const defaults = {
@@ -120,9 +132,13 @@ export const fixedWritableModes = ['x', 'hid'];
 
 export function migrateLegacyHidMap(map) {
   if (!map || typeof map !== 'object') return map;
+  const migrateValue = (value) =>
+    Object.prototype.hasOwnProperty.call(legacyHidToHid, value)
+      ? legacyHidToHid[value]
+      : value;
   for (const [id, value] of Object.entries(map)) {
-    if (Object.prototype.hasOwnProperty.call(legacyHidToHid, value))
-      map[id] = legacyHidToHid[value];
+    if (Array.isArray(value)) map[id] = [...new Set(value.map(migrateValue))];
+    else if (typeof value === 'string') map[id] = migrateValue(value);
   }
   return map;
 }

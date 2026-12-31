@@ -1,6 +1,6 @@
 import { actions, gpioName, validateProfile, decodeProfile } from '../schema.mjs';
 import { completeUF2 } from '../uf2_pack.mjs';
-import { modes, defaults, outputs, previewModes, dirs, dirLabels, hid, xinput, km, keyboard, HID_MAPPING_VERSION, migrateV3State } from './tables.mjs';
+import { modes, defaults, outputs, previewModes, dirs, dirLabels, hid, xinput, km, keyboard, HID_MAPPING_VERSION, migrateV3State, normalizeOutputs, usbModeForMode, usbModeLabel } from './tables.mjs';
 import { v1ProfileToLayout, convertDraftToProfile, DEFAULT_HARDWARE, profileSummary } from './compat.mjs';
 import { V3Device, registerTelemetryProvider } from './transport.mjs';
 
@@ -10,9 +10,9 @@ let boardData={
   "schema": "hitbox-profile/v1",
   "meta": {
     "name": "20cm-无线nrf",
-    "version": "2.0",
+    "version": "3.0",
     "mcu": "nrf52840_supermini",
-    "notes": "16 Kailh Choc/MX sockets + 3 top-right FN tactile switches (coordinates from layout_spec.json, y_down = -y)"
+    "notes": "18-key layout with P0.20 LP, P0.29 Up and P1.11 RS"
   },
   "hardware": {
     "lf_xtal": false,
@@ -45,7 +45,8 @@ let boardData={
     "defaults": {
       "socd": "neutral",
       "debounce_ms": 5,
-      "deep_sleep_min": 5
+      "deep_sleep_min": 5,
+      "usb_mode": "xinput"
     }
   },
   "layout": {
@@ -57,31 +58,209 @@ let boardData={
       "corner_radius": 3.0
     },
     "cutouts": [
-      { "label": "BAT", "x": 15.0, "y": 56.0, "w": 39.0, "h": 33.0, "r": 2.0 },
-      { "label": "SW_PWR", "x": 69.7, "y": 0.0, "w": 13.6, "h": 10.8, "r": 0.8 }
+      {
+        "label": "BAT",
+        "x": 15.0,
+        "y": 56.0,
+        "w": 39.0,
+        "h": 33.0,
+        "r": 2.0
+      },
+      {
+        "label": "PWR",
+        "x": 69.7,
+        "y": 0.0,
+        "w": 13.6,
+        "h": 10.8,
+        "r": 0.8
+      }
     ],
     "oled_box": null
   },
   "keys": [
-    { "id": "U5",  "label": "U",   "gpio": "P1.11", "action": "UP",    "x": 80.0,  "y": 88.0, "shape": "circle", "d": 18.0 },
-    { "id": "U4",  "label": "D",   "gpio": "P1.15", "action": "DOWN",  "x": 48.0,  "y": 41.0, "shape": "circle", "d": 18.0 },
-    { "id": "U2",  "label": "L",   "gpio": "P1.13", "action": "LEFT",  "x": 20.0,  "y": 41.0, "shape": "circle", "d": 18.0 },
-    { "id": "U3",  "label": "R",   "gpio": "P0.31", "action": "RIGHT", "x": 74.0,  "y": 51.0, "shape": "circle", "d": 18.0 },
-    { "id": "U11", "label": "LP",  "gpio": "P1.01", "action": "A1",    "x": 117.0, "y": 38.0, "shape": "circle", "d": 18.0 },
-    { "id": "U10", "label": "MP",  "gpio": "P1.00", "action": "A2",    "x": 141.0, "y": 29.0, "shape": "circle", "d": 18.0 },
-    { "id": "U9",  "label": "HP",  "gpio": "P0.24", "action": "A3",    "x": 166.0, "y": 24.0, "shape": "circle", "d": 18.0 },
-    { "id": "U8",  "label": "L1",  "gpio": "P0.22", "action": "A4",    "x": 190.0, "y": 23.0, "shape": "circle", "d": 18.0 },
-    { "id": "U15", "label": "LK",  "gpio": "P0.09", "action": "A5",    "x": 119.0, "y": 65.0, "shape": "circle", "d": 18.0 },
-    { "id": "U14", "label": "MK",  "gpio": "P1.06", "action": "A6",    "x": 143.0, "y": 55.0, "shape": "circle", "d": 18.0 },
-    { "id": "U13", "label": "HK",  "gpio": "P1.04", "action": "A7",    "x": 167.0, "y": 51.0, "shape": "circle", "d": 18.0 },
-    { "id": "U12", "label": "L2",  "gpio": "P0.11", "action": "A8",    "x": 191.0, "y": 49.0, "shape": "circle", "d": 18.0 },
-    { "id": "U7",  "label": "P1",  "gpio": "P0.02", "action": "A9",    "x": 25.0,  "y": 14.0, "shape": "circle", "d": 18.0 },
-    { "id": "U1",  "label": "P2",  "gpio": "P0.29", "action": "A10",   "x": 56.0,  "y": 17.0, "shape": "circle", "d": 18.0 },
-    { "id": "U17", "label": "P3",  "gpio": "P0.20", "action": "A11",   "x": 120.0, "y": 11.0, "shape": "circle", "d": 18.0 },
-    { "id": "U16", "label": "P4",  "gpio": "P0.10", "action": "A12",   "x": 120.0, "y": 88.0, "shape": "circle", "d": 18.0 },
-    { "id": "SW3", "label": "FN1", "gpio": "P0.06", "action": "F1",    "x": 149.0, "y": 5.0,  "shape": "rect",   "w": 6.0, "h": 6.0 },
-    { "id": "SW1", "label": "FN2", "gpio": "P0.08", "action": "F2",    "x": 164.0, "y": 5.0,  "shape": "rect",   "w": 6.0, "h": 6.0 },
-    { "id": "SW2", "label": "FN3", "gpio": "P0.17", "action": "F3",    "x": 179.0, "y": 5.0,  "shape": "rect",   "w": 6.0, "h": 6.0 }
+    {
+      "id": "U1",
+      "label": "↑",
+      "gpio": "P0.29",
+      "action": "UP",
+      "x": 56.0,
+      "y": 17.0,
+      "shape": "circle",
+      "d": 18.0
+    },
+    {
+      "id": "U4",
+      "label": "↓",
+      "gpio": "P1.15",
+      "action": "DOWN",
+      "x": 48.0,
+      "y": 41.0,
+      "shape": "circle",
+      "d": 18.0
+    },
+    {
+      "id": "U2",
+      "label": "←",
+      "gpio": "P1.13",
+      "action": "LEFT",
+      "x": 20.0,
+      "y": 41.0,
+      "shape": "circle",
+      "d": 18.0
+    },
+    {
+      "id": "U3",
+      "label": "→",
+      "gpio": "P0.31",
+      "action": "RIGHT",
+      "x": 74.0,
+      "y": 51.0,
+      "shape": "circle",
+      "d": 18.0
+    },
+    {
+      "id": "U15",
+      "label": "LK",
+      "gpio": "P0.09",
+      "action": "A1",
+      "x": 119.0,
+      "y": 65.0,
+      "shape": "circle",
+      "d": 18.0
+    },
+    {
+      "id": "U14",
+      "label": "MK",
+      "gpio": "P1.06",
+      "action": "A2",
+      "x": 143.0,
+      "y": 55.0,
+      "shape": "circle",
+      "d": 18.0
+    },
+    {
+      "id": "U11",
+      "label": "LP",
+      "gpio": "P0.20",
+      "action": "A3",
+      "x": 117.0,
+      "y": 38.0,
+      "shape": "circle",
+      "d": 18.0
+    },
+    {
+      "id": "U10",
+      "label": "MP",
+      "gpio": "P1.00",
+      "action": "A4",
+      "x": 141.0,
+      "y": 29.0,
+      "shape": "circle",
+      "d": 18.0
+    },
+    {
+      "id": "U8",
+      "label": "L1",
+      "gpio": "P0.22",
+      "action": "A5",
+      "x": 190.0,
+      "y": 23.0,
+      "shape": "circle",
+      "d": 18.0
+    },
+    {
+      "id": "U9",
+      "label": "HP",
+      "gpio": "P0.24",
+      "action": "A6",
+      "x": 166.0,
+      "y": 24.0,
+      "shape": "circle",
+      "d": 18.0
+    },
+    {
+      "id": "U12",
+      "label": "L2",
+      "gpio": "P0.11",
+      "action": "A7",
+      "x": 191.0,
+      "y": 49.0,
+      "shape": "circle",
+      "d": 18.0
+    },
+    {
+      "id": "U13",
+      "label": "HK",
+      "gpio": "P1.04",
+      "action": "A8",
+      "x": 167.0,
+      "y": 51.0,
+      "shape": "circle",
+      "d": 18.0
+    },
+    {
+      "id": "U7",
+      "label": "P1",
+      "gpio": "P0.02",
+      "action": "A9",
+      "x": 25.0,
+      "y": 14.0,
+      "shape": "circle",
+      "d": 18.0
+    },
+    {
+      "id": "U5",
+      "label": "U",
+      "gpio": "P1.11",
+      "action": "A10",
+      "x": 80.0,
+      "y": 88.0,
+      "shape": "circle",
+      "d": 18.0
+    },
+    {
+      "id": "U16",
+      "label": "P4",
+      "gpio": "P0.10",
+      "action": "A12",
+      "x": 120.0,
+      "y": 88.0,
+      "shape": "circle",
+      "d": 18.0
+    },
+    {
+      "id": "SW3",
+      "label": "FN1",
+      "gpio": "P0.06",
+      "action": "F1",
+      "x": 149.0,
+      "y": 5.0,
+      "shape": "rect",
+      "w": 6.0,
+      "h": 6.0
+    },
+    {
+      "id": "SW1",
+      "label": "FN2",
+      "gpio": "P0.08",
+      "action": "F2",
+      "x": 164.0,
+      "y": 5.0,
+      "shape": "rect",
+      "w": 6.0,
+      "h": 6.0
+    },
+    {
+      "id": "SW2",
+      "label": "FN3",
+      "gpio": "P0.17",
+      "action": "F3",
+      "x": 179.0,
+      "y": 5.0,
+      "shape": "rect",
+      "w": 6.0,
+      "h": 6.0
+    }
   ]
 }
 ;
@@ -123,7 +302,12 @@ const stockBoards={
  pro:{name:'天刃星 Pro',w:300,h:200,r:6,keys:copy(proKeys),cuts:[],profile:null},
  micro:{name:'ProMicro 圆键版',w:301,h:201,r:6,keys:v1ProfileToLayout(micro).board.keys,cuts:[...(micro.layout.cutouts||[]),...(micro.layout.oled_box?[{...micro.layout.oled_box,label:'OLED'}]:[])],profile:micro}
 };
-function defaultMaps(keys){return Object.fromEntries(Object.keys(modes).map(m=>[m,Object.fromEntries(keys.map(k=>[k.id,defaults[m][actions.indexOf(k.action)]||'禁用']))]))}
+function defaultMaps(keys){
+ return Object.fromEntries(Object.keys(modes).map(m=>[m,Object.fromEntries(keys.map(k=>{
+  const value=defaults[m][actions.indexOf(k.action)]||'禁用';
+  return [k.id,normalizeOutputs(value)];
+ }))]));
+}
 function makeLayout(kind){
  if(kind==='twenty'||kind==='micro'){
   const src=kind==='twenty'?boardData:micro;
@@ -161,7 +345,7 @@ const stock=()=>makeLayout(draft.kind).board.shell;
 const mixBlocked=k=>state.mode==='x'&&state.stick!=='dpad'&&actions.indexOf(k.action)<4;
 const hasMix=()=>state.mix&&['hid','x'].includes(state.mode);
 const modeOf=k=>hasMix()&&draft.send[state.mode][k.id]&&!mixBlocked(k)?'km':state.mode;
-const code=k=>draft.maps[modeOf(k)][k.id]||'禁用';
+const code=k=>{const list=normalizeOutputs(draft.maps[modeOf(k)]?.[k.id]);return list.join(' + ')||'禁用';};
 const names=k=>k.name+' · '+k.board.keys.length+' 键';
 function assignDraft(value){
  draft=value;board=draft.board;
@@ -240,8 +424,8 @@ function layoutRows(a,b,oldOpts=state,newOpts=state){
   if(a.boot[k.id]!==b.boot[k.id])rows.push(['启动 · '+labelOf(k),modes[a.boot[k.id]]||'无',modes[b.boot[k.id]]||'无']);
   for(const m of ['x','hid'])if(a.send[m][k.id]!==b.send[m][k.id])rows.push([modes[m]+' · '+labelOf(k),a.send[m][k.id]?'键盘':'手柄',b.send[m][k.id]?'键盘':'手柄']);
   for(const m in modes){
-   const before=a.maps[m][k.id]||'禁用',after=b.maps[m][k.id]||'禁用';
-   if(before!==after)rows.push([modes[m]+' · '+labelOf(k),describeBinding(a,oldOpts,left,m,before),describeBinding(b,newOpts,right,m,after)]);
+   const before=rawBinding(m,k.id,a),after=rawBinding(m,k.id,b);
+   if(!same(before,after))rows.push([modes[m]+' · '+labelOf(k),describeBinding(a,oldOpts,left,m,before),describeBinding(b,newOpts,right,m,after)]);
   }
  }
  return rows;
@@ -267,6 +451,9 @@ function table(rows){
 }
 const compare=(a,b)=>table(layoutRows(a,b));
 const fromDevice=()=>{if(!applied?.layout)return [];const rows=layoutRows(applied.layout,draft,applied.options,state),prefs=[];
+ const appliedUsb=applied?.profile?.hardware?.defaults?.usb_mode||(applied?.options?.mode==='x'?'xinput':'hid');
+ const currentUsb=usbModeForMode(state.mode);
+ if(appliedUsb!==currentUsb)prefs.push(['USB 模式',usbModeLabel(appliedUsb),usbModeLabel(currentUsb)]);
  if(applied.options?.debounce!==state.debounce)prefs.push(['按键消抖',valueName('debounce',applied.options?.debounce),valueName('debounce',state.debounce)]);
  if(applied.options?.sleep!==state.sleep)prefs.push(['休眠时间',valueName('sleep',applied.options?.sleep),valueName('sleep',state.sleep)]);
  return [...prefs,...rows];};
@@ -274,6 +461,7 @@ const fromLocal=()=>changes(local(),snapshot());
 const isPreview=()=>previewModes.includes(state.mode);
 function blockers(){
  const ls=configIssues();
+ if(device.connected)for(const text of deviceCompatIssues())if(!ls.includes(text))ls.push(text);
  if(!device.connected)ls.push('未连接设备');
  return ls;
 }
@@ -334,7 +522,7 @@ function newDialog(asCopy=false,then,leaving=false){
 
 
 function inspect(){
- const diff=fromDevice(),changesHere=fromLocal(),blocks=configIssues();
+ const diff=fromDevice(),changesHere=fromLocal(),blocks=blockers();
  const rows=applied?.layout?applied.layout.board.keys.map(k=>{
   const out=effective(applied,k);
   return [labelOf(k),k.gpio||'未分配',axes[out]||pretty(out)];
@@ -365,11 +553,12 @@ function apply(){
  let copyName=draft.name.slice(0,16)+' 副本',n=2;
  while(library.some(p=>p.name===copyName))copyName=draft.name.slice(0,16)+' 副本 '+n++;
  const saveAs=choose?`<div id="copyFields" hidden>${field('副本名称','<input id="copyName" aria-label="副本名称" value="'+html(copyName)+'" maxlength="24">')}<small id="badName" class="error" hidden>名称为空或已存在。</small></div>`:'';
- const actionRows=conv.actionMap.map(e=>`<tr><td>${html(labelOf(byId(board.keys,e.id)||{}))} · ${html(e.id)}</td><td>${html(e.output)}</td><td>${html(e.action||'—')}${e.action&&e.action!==e.previous?' <small>原 '+html(e.previous)+'</small>':''}</td></tr>`).join('');
+ const actionRows=conv.actionMap.map(e=>`<tr><td>${html(labelOf(byId(board.keys,e.id)||{}))} · ${html(e.id)}</td><td>${html(e.output)}</td><td>${html(Array.isArray(e.outputs)?(e.outputs.join(' + ')||'禁用'):'—')}</td></tr>`).join('');
+ const usbMode=usbModeForMode(state.mode);
  const desc=`<p>目标　设备 · ${html(deviceDisplayName())} · 固件 ${html(firmwareVersion())} · 代数 ${generationOf()}</p>
- <h3>布局「${html(draft.name)}」 · ${modes[state.mode]} · v1 逻辑动作</h3>
- ${note('v1 本体只保存物理键到逻辑动作的映射。有线 CAFE:5285 使用 Generic HID 固定输出：方向帽 + Button 1–19（A1–A14 = Button 1–14，F1–F5 = Button 15–19）。接收器（默认 8K HID）使用独立的 23 按钮固定编号：方向 = Button 1–4，A1–A14 = Button 5–18，F1–F5 = Button 19–23。XInput 仅作映射参考，本次不会更改接收器 USB 输出模式，也不会切换有线协议。其它模式绑定不会写入设备，应用后将由逻辑动作重新推导预览。','warn')}
- <details open><summary>逻辑动作转换（${conv.actionMap.length} 键） ▾</summary><div class="diff"><table><thead><tr><th>实体键</th><th>目标输出</th><th>写入逻辑动作</th></tr></thead><tbody>${actionRows}</tbody></table></div></details>
+ <h3>布局「${html(draft.name)}」 · ${modes[state.mode]}</h3>
+ ${note('本体将使用 '+usbModeLabel(usbMode)+'。更改协议后请重新插拔 USB。不会更改接收器 USB 输出模式。','warn')}
+ <details open><summary>映射摘要与逻辑动作转换（${conv.actionMap.length} 键） ▾</summary><div class="diff"><table><thead><tr><th>实体键</th><th>目标输出</th><th>逻辑动作</th></tr></thead><tbody>${actionRows}</tbody></table></div></details>
  ${table(diffs)||note('与设备当前已确认配置一致。','good')}
  ${saveAs}${changed&&!same(localDiff,diffs)?'<details><summary>同时保存的本地改动 ▾</summary>'+table(localDiff)+'</details>':''}
  ${note((choose?'覆盖本地会更新原布局。另存副本会保留原布局。':changed?'确认后同时保存本地设置。':'')+'写入后固件会逐字节回读并核对，校验失败不会标记为已生效。')}`;
@@ -390,6 +579,7 @@ function apply(){
 async function commitApply(name,changed){
  if(deviceBusy)return;
  const prevIdx=idx,prevName=draft.name,prevSaved=copy(state.saved),prevUndo=undo.slice(),prevRedo=redo.slice();
+ const previousUsb=applied?.profile?.hardware?.defaults?.usb_mode||(wiredDevicePid()===0x5286?'xinput':'hid');
  deviceBusy=true;setModalBusy(true);
  try{
   if(name!==null){draft.name=name;idx=library.length;undo=[];redo=[];}
@@ -409,7 +599,8 @@ async function commitApply(name,changed){
   await refreshTelemetry();
   saveLocal();
   close();clearTest();render();
-  toast('写入、逐字节回读与校验完成 · 固件代数 '+applied.generation);
+  const modeChanged=conv.usbMode!==previousUsb;
+  toast('写入、逐字节回读与校验完成 · 固件代数 '+applied.generation+(modeChanged?' · USB 模式已切换为 '+usbModeLabel(conv.usbMode)+'，请重新插拔 USB 生效':''));
  }catch(error){
   idx=prevIdx;draft.name=prevName;state.saved=prevSaved;undo=prevUndo;redo=prevRedo;
   try{
@@ -423,13 +614,13 @@ async function commitApply(name,changed){
  }
 }
 function dock(){
- const blocks=blockers(),count=applied?.layout?fromDevice().length:null,unsaved=dirty();
+ const blocks=blockers(),issues=[...configIssues(),...(device.connected?deviceCompatIssues():[])],count=applied?.layout?fromDevice().length:null,unsaved=dirty();
  const live=applied?.profile?`${html(applied.profile.meta.name)} · 代数 ${applied.generation||0} · ${applied.source==='write'?'写入回读确认':'设备读取'}`:(device.connected?'设备尚未配置或尚未读取':'尚无设备确认记录');
  const status=unsaved?'本地未保存':noStore?'仅本次有效':'本地已保存';
  const summary=!device.connected?(applied?'上次设备确认':'未连接设备'):!applied?'待写入设备配置':count?'有 '+count+' 项待应用':'与设备一致';
- const problem=configIssues().join(' · ')+(device.connected?'':' · 未连接设备');
+ const problem=issues.join(' · ')+(device.connected?'':' · 未连接设备');
  const canApply=!blocks.length&&device.connected&&(count===null||count>0||!applied);
- const action=configIssues().length?(isPreview()?'仅预览':'无法应用'):!device.connected?'连接设备后应用':!applied?'写入设备配置':count?(unsaved?'保存并应用':'应用到设备'):'已应用';
+ const action=issues.length?(isPreview()?'仅预览':'无法应用'):!device.connected?'连接设备后应用':!applied?'写入设备配置':count?(unsaved?'保存并应用':'应用到设备'):'已应用';
  return `<div class="dockIn"><div class="state" role="status">
  <div><span class="lamp ${device.connected?'':'dim'}"></span>${device.connected?'设备已连接':'上次设备确认'}　<b>${live}</b></div>
  <div class="sub"><span class="${unsaved?'warn':''}">${status}</span>　·　<span class="${count?'warn':'good'}">${summary}</span>${problem?'　<span class="warn">'+html(problem)+'</span>':''}</div></div>
@@ -445,14 +636,15 @@ function modeSettings(){
  const pointer=field('鼠标移动速度',select('speed',Array.from({length:10},(_,i)=>[i+1,(i+1)+' / 10']),state.speed,'鼠标移动速度'));
  const keyboardKeys=field('方向键快速映射',`<div class="flex">${btn('wasd','WASD')+btn('arrows','方向键')}</div>`);
  const mixed=toggle('mix','允许单键改为键盘输入',state.mix);
- const options=keyboard?keyboardKeys+pointer:m==='hid'?field('有线 Generic HID 固定表（CAFE:5285）','<input value="方向帽 + Button 1–19（A1–A14=Button 1–14，F1–F5=Button 15–19）" readonly>')+mixed:
-  direction+(ps?toggle('psSwap',m==='ps4'?'交换触摸板和 Share':'交换触摸板和 Create',state.psSwap):m==='x'?mixed:'');
+ const options=keyboard?keyboardKeys+pointer:m==='hid'?field('USB 输出模式','<input value="HID + WebHID · CAFE:5285" readonly>')+mixed:
+  m==='x'?field('USB 输出模式','<input value="XInput + WebHID · CAFE:5286" readonly>')+direction+mixed:
+  direction+(ps?toggle('psSwap',m==='ps4'?'交换触摸板和 Share':'交换触摸板和 Create',state.psSwap):'');
  const choose=field('布局配置',select('layout',[...library.map((l,i)=>[i,names(l)]),['new','＋ 新加布局…']],idx,'布局配置'));
  const modeNote=m==='hid'
-  ? '本页编辑表按有线 CAFE:5285 Generic HID：方向 → 方向帽，A1–A14 → Button 1–14，F1–F5 → Button 15–19。接收器（默认 8K HID）是另一套 23 按钮固定编号：方向 → Button 1–4，A1–A14 → Button 5–18，F1–F5 → Button 19–23。v1 只写入逻辑动作，切换输入模式不会切换有线协议或接收器 USB 输出模式。'
+  ? '有线 Generic HID 使用方向帽，A1–A14 对应 Button 1–14，F1–F5 对应 Button 15–19。切换协议后，请重新插拔 USB。'
   : m==='x'
-   ? 'XInput 仅作映射参考：v1 只写逻辑动作，不能切换有线协议（CAFE:5285 实机固定为 Generic HID）或接收器 USB 输出模式。'
-   : '输入模式仅作逻辑映射或预览，不会切换有线协议或接收器 USB 输出模式。';
+   ? '键盘直连电脑时使用 XInput。应用后重新插拔 USB 即可切换协议。无线接收器保持原模式。'
+   : '此模式仅供预览。切换到 XInput 或 Generic HID 后可写入本体。';
  return `<section class="panel topSettings">
  <div class="setup">${mode}${choose}${options}</div>
  ${isPreview()?'<div class="preview">正在预览 '+modes[m]+' 键位（仅预览），仅保存在本地，不能写入 v1 设备或生成 UF2。</div>':''}
@@ -484,17 +676,23 @@ function keyList(){
  return `<div class="keylist">${board.keys.map(k=>`<button data-id="${k.id}" class="${view===0&&k.id===keyId?'active':''}"><b>${labelOf(k)}</b><span>${html(pretty(output(k)))}</span></button>`).join('')}</div>`;
 }
 function binding(){
- const k=activeKey(),c=code(k),m=modeOf(k);
+ const k=activeKey(),m=modeOf(k),selected=rawBinding(m,k.id),c=selected[0]||'禁用';
  const labels={LP:'轻拳',MP:'中拳',HP:'重拳',LK:'轻脚',MK:'中脚',HK:'重脚'};
  const extra=labels[k.label]||'';
  const mix=hasMix()?mixBlocked(k)?'<small>摇杆方向保留手柄输出。</small>':`<label class="check"><input type="checkbox" id="sendKey" ${m==='km'?'checked':''}>此键使用「键盘」映射</label>`:'';
  const shortcut=m==='km'?['W','A','S','D','J','K','L','Space']:m==='hid'?hid.slice(4,12):defaults[m].slice(4,12);
- const quick=shortcut.map(x=>btn('bind-'+x,html(pretty(x)),x===c?'chosen':'')).join('');
- const tip=m==='km'&&hasMix()?'与键盘模式共享此键的绑定。':state.lock&&k.action.startsWith('F')?'赛事锁会屏蔽此功能键。':c!==output(k)?'已按输入模式设置转换输出。':'点击图中按键，再选输出。已占用时可交换。';
- return `<div class="mapping"><div><small>实体键</small><b>${labelOf(k)} ${extra}</b></div><span>→</span><div><small>预计输出</small><b>${html(state.lock&&k.action.startsWith('F')?'锁定':axes[output(k)]||pretty(output(k)))}</b></div></div>
- ${mix}${field(modes[m]+' 绑定',select('binding',outputs[m].map(x=>[x,bindingName(m,x)]),c,'按键输出'))}
+ const quick=shortcut.map(x=>btn('bind-'+x,html(pretty(x)),selected.length===1&&selected[0]===x?'chosen':'')).join('');
+ const combo=outputs[m].filter(x=>x!=='禁用').map(x=>`<label class="check combo-item"><input type="checkbox" class="combo-out" value="${html(x)}" ${selected.includes(x)?'checked':''}><span>${html(bindingName(m,x))}</span></label>`).join('');
+ const chosen=selected.map((x,i)=>`<span class="combo-chip">${html(bindingName(m,x))}<button data-do="removeOut-${i}" aria-label="移除 ${html(x)}" title="移除该输出">×</button></span>`).join('');
+ const shown=state.lock&&k.action.startsWith('F')?'锁定':(selected.map(x=>{const t=transformed(x,{...state,mode:m});return axes[t]||pretty(t);}).join(' + ')||'禁用');
+ const defaultsList=normalizeOutputs(defaults[m][actions.indexOf(k.action)]||'禁用');
+ const tip=m==='km'&&hasMix()?'与键盘模式共享此键的绑定。':state.lock&&k.action.startsWith('F')?'赛事锁会屏蔽此功能键。':'勾选多个输出可同时触发。不同实体键可以共用一个输出。';
+ return `<div class="mapping"><div><small>实体键</small><b>${labelOf(k)} ${extra}</b></div><span>→</span><div><small>预计输出</small><b>${html(shown)}</b></div></div>
+ ${mix}${field(modes[m]+' 单个输出',select('binding',outputs[m].map(x=>[x,bindingName(m,x)]),c,'按键输出'))}
+ <div class="comboBox"><div class="spread"><small>组合输出（可多选，同时按下）</small>${selected.length?btn('clearBinding','解除全部','small'):''}</div>
+ <div class="comboGrid">${combo}</div>${selected.length?`<div class="comboChips">${chosen}</div>`:note('当前无输出（禁用/解除）。','info')}</div>
  <div class="quick">${quick}</div><p class="sub">${tip}</p>
- <div class="line">${btn('disable',c==='禁用'?'已禁用':'禁用此键','small','',c==='禁用')+btn('defaultKey','恢复默认','small','',c===defaults[m][actions.indexOf(k.action)])}</div>`;
+ <div class="line">${btn('disable',selected.length?'解除此键':'已解除','small','',!selected.length)+btn('defaultKey','恢复默认','small','',same(selected,defaultsList))}</div>`;
 }
 function testBar(){
  const real=realMonitor.active;
@@ -546,13 +744,13 @@ function pinViewer(){
  }).join('')}</div><div id="realInfo" class="sub">${realMonitorText()}</div></div>`;
 }
 function output(k){
- if(state.lock&&k.action.startsWith('F'))return '锁定';
- return transformed(code(k),state);
+ return outputList(k).join(' + ')||'禁用';
 }
 function effective(data,k){
- const o=data.options,d=data.layout;
- const m=o.mix&&d.send[o.mode]?.[k.id]&&!(o.mode==='x'&&o.stick!=='dpad'&&actions.indexOf(k.action)<4)?'km':o.mode;
- return o.lock&&k.action.startsWith('F')?'锁定':transformed(d.maps[m][k.id]||'禁用',o);
+ const o=data.options||state,d=data.layout;
+ const m=o.mix&&d.send?.[o.mode]?.[k.id]&&!(o.mode==='x'&&o.stick!=='dpad'&&actions.indexOf(k.action)<4)?'km':o.mode;
+ if(o.lock&&k.action.startsWith('F'))return '锁定';
+ return transformedList(rawBinding(m,k.id,d),o).join(' + ')||'禁用';
 }
 function transformed(c,state){
  if(state.psSwap&&['ps4','ps5'].includes(state.mode)){
@@ -569,9 +767,10 @@ function bindingName(m,v,opts=state){
 }
 function describeBinding(boardSet,opts,k,m,v){
  if(!k)return '—';
- const label=bindingName(m,v,opts);
+ const list=normalizeOutputs(v);
+ const label=list.map(x=>bindingName(m,x,opts)).join(' + ')||'禁用';
  const actual=effective({layout:boardSet,options:{...opts,mode:m}},k);
- const mapped=transformed(v,{...opts,mode:m});
+ const mapped=transformedList(list,{...opts,mode:m}).join(' + ')||'禁用';
  return actual===mapped?label:pretty(actual)+'（'+(actual==='锁定'?'赛事锁':'键盘接口')+'，原绑定 '+label+'）';
 }
 function directionSet(values){
@@ -579,27 +778,25 @@ function directionSet(values){
  const targets=actions.slice(0,4).map(action=>board.keys.find(k=>k.action===action));
  if(targets.includes(undefined))return toast('缺少方向键，请先核对装机布局。');
  targets.forEach((k,i)=>{
-  const other=board.keys.find(b=>b.id!==k.id&&map[b.id]===values[i]);
-  if(other)map[other.id]=map[k.id]||'禁用';
-  map[k.id]=values[i];
+  for(const b of board.keys){
+   if(b.id===k.id)continue;
+   const list=rawBinding('km',b.id,proposal),next=list.filter(v=>v!==values[i]);
+   if(next.length!==list.length)map[b.id]=next;
+  }
+  map[k.id]=[values[i]];
  });
  const diff=compare(draft,proposal);
  if(!diff)return toast('已使用这组方向键。');
- confirmBox('批量设置方向',diff+note('已占用的输出会与原按键交换，其余模式不变。'),'确认替换',()=>edit(p=>p.maps.km=map));
+ confirmBox('批量设置方向',diff+note('目标方向键会设为对应方向，其它键中重复的同名输出会解除。'),'确认替换',()=>edit(p=>p.maps.km=map));
 }
 function directionAlert(dir,m,proposal){
- const target=proposal.maps[m][dir.id];
- return note('注意　实体方向键「'+labelOf(dir)+'」将改为「'+html(bindingName(m,target))+'」。取消可保留原方向。','warn emphasis');
+ const target=rawBinding(m,dir.id,proposal);
+ const text=target.map(x=>bindingName(m,x)).join(' + ')||'禁用';
+ return note('注意　实体方向键「'+labelOf(dir)+'」将改为「'+html(text)+'」。取消可保留原方向。','warn emphasis');
 }
 function bind(value){
- const k=activeKey(),m=modeOf(k),other=board.keys.find(b=>b.id!==k.id&&draft.maps[m][b.id]===value&&value!=='禁用'),prev=code(k);
- const commit=()=>edit(p=>{p.maps[m][k.id]=value;if(other)p.maps[m][other.id]=prev;});
- if(!other)return commit();
- const proposal=copy(draft);proposal.maps[m][k.id]=value;proposal.maps[m][other.id]=prev;
- const dir=[k,other].find(key=>actions.indexOf(key.action)<4);
- const warning=dir&&[k,other].some(key=>actions.indexOf(key.action)>=4);
- const explain=warning?directionAlert(dir,m,proposal):'';
- render();confirmBox(warning?'交换方向键与动作键':'交换两个按键的输出',explain+compare(draft,proposal)+note('只修改当前布局的「'+modes[m]+'」绑定。接线保持不变。'),'确认交换',commit);
+ const k=activeKey(),m=modeOf(k),next=value==='禁用'?[]:[value];
+ edit(p=>{if(!p.maps[m])p.maps[m]={};p.maps[m][k.id]=next;});
 }
 
 function beanPath(k,offset){
@@ -645,9 +842,10 @@ function resolved(){
  const keys=board.keys.filter(k=>held.has(k.id));
  const values=new Set();
  for(const k of keys){
-  const v=output(k);
-  if(v==='禁用'||v==='锁定')continue;
-  values.add(modeOf(k)==='km'?bindingName('km',v):(axes[v]||pretty(v)));
+  for(const v of outputList(k)){
+   if(v==='禁用'||v==='锁定')continue;
+   values.add(modeOf(k)==='km'?bindingName('km',v):(axes[v]||pretty(v)));
+  }
  }
  const pairs=[['键盘 ↑','键盘 ↓'],['键盘 ←','键盘 →'],['键盘 W','键盘 S'],['键盘 A','键盘 D'],['鼠标上移','鼠标下移'],['鼠标左移','鼠标右移']];
  for(const axis of ['十字键','左摇杆','右摇杆','方向帽'])pairs.push([axis+' 上',axis+' 下'],[axis+' 左',axis+' 右']);
@@ -888,8 +1086,8 @@ function addKey(){
  edit(d=>{
   d.board=next;
   for(const m in modes){
-   const value=defaults[m][actions.indexOf(action)];
-   d.maps[m][k.id]=Object.values(d.maps[m]).includes(value)?'禁用':value;
+   const value=defaults[m][actions.indexOf(action)]||'禁用';
+   d.maps[m][k.id]=normalizeOutputs(value);
   }
  });
 }
@@ -1023,13 +1221,14 @@ function command(a){
  if(a.startsWith('view-'))return changeView(+a.at(-1));
  if(a.startsWith('fix-')){keyId=a.slice(4);changeView(4);return}
  if(a.startsWith('bind-'))return bind(a.slice(5));
+ if(a.startsWith('removeOut-'))return removeOut(Number(a.slice(10)));
  if(a.startsWith('unbind-'))return edit(d=>delete d.boot[a.slice(7)]);
  if(a.startsWith('try-'))return bootPreview(a.slice(4));
  const defaultKey=()=>bind(defaults[modeOf(activeKey())][actions.indexOf(activeKey().action)]||'禁用');
  const commands={setBoot,
   new:()=>newDialog(),inspect,list:()=>{releaseAll();showList=!showList;render()},
   wasd:()=>directionSet(['W','S','A','D']),arrows:()=>directionSet(dirs),save:()=>saveDialog(),apply,undo:()=>step(true),redo:()=>step(false),backup,restoreLayout,import:()=>$('#v3file').click(),uf2:generateUF2,advanced:openAdvanced,readDevice:readDeviceToDraft,monitor:toggleRealMonitor,
-  disable:()=>bind('禁用'),defaultKey,
+  disable:()=>bind('禁用'),clearBinding:()=>setCombo([]),defaultKey,
   release:()=>{releaseAll();if(view===3)render()},clearTest:()=>{clearTest();render()},
   calibrate:customizeCurve,defaultCurve:()=>confirmBox('恢复默认曲线','自定义标定点将被清除。','恢复',()=>{edit(()=>{state.curve=curveV.slice();state.unit='default'})}),
   shell:()=>keyClick('shell'),add:addKey,remove,
@@ -1111,9 +1310,27 @@ let pselResetMask=0n;
 let deviceBusy=false;
 let realMonitor={active:false,report:null,error:null};
 
+function rawBinding(m,id,data=draft){return normalizeOutputs(data?.maps?.[m]?.[id]);}
+function transformedList(list,opts=state){return normalizeOutputs(list).map(v=>transformed(v,opts));}
+function outputList(k){if(state.lock&&k.action.startsWith('F'))return ['锁定'];return transformedList(rawBinding(modeOf(k),k.id),state);}
+function setCombo(values){
+ const k=activeKey(),m=modeOf(k),next=normalizeOutputs(values);
+ edit(p=>{if(!p.maps[m])p.maps[m]={};p.maps[m][k.id]=next;});
+}
+function removeOut(index){
+ const k=activeKey(),m=modeOf(k),list=rawBinding(m,k.id);
+ if(!Number.isInteger(index)||index<0||index>=list.length)return;
+ setCombo(list.filter((_,i)=>i!==index));
+}
+function deviceCompatIssues(conv){
+ if(!device.connected||!(wiredDevicePid()===0x5284||device.info?.[0]===1&&device.info[1]===0))return [];
+ const c=conv||convertDraftToProfile(draft,state,pselResetMask);
+ if(c.usbMode==='xinput'||c.requiresExtension)return ['请先升级本体固件，再应用 XInput、组合键或重复映射。'];
+ return [];
+}
 function stockCuts(){return draft?.kind==='custom'?(draft.stock?.cuts||[]):(stockBoards[draft?.kind]?.cuts||[]);}
 function safeName(name){return String(name||'hitbox').replace(/[^\p{L}\p{N}-]+/gu,'_');}
-function usesOldClock(){const s=draft.board.shell;return Boolean(draft.hardware?.lf_xtal&&s.w===200&&s.h===100&&(board.keys.length===19||String(draft.name||'').toLowerCase().includes('20cm')));}
+function usesOldClock(){const s=draft.board.shell;return Boolean(draft.hardware?.lf_xtal&&s.w===200&&s.h===100&&([18,19].includes(board.keys.length)||String(draft.name||'').toLowerCase().includes('20cm')));}
 function saveBlob(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);}
 function formatTime(ts){if(!ts)return '—';try{return new Date(ts).toLocaleString('zh-CN',{hour12:false})}catch{return String(ts)}}
 function deviceDisplayName(){return device.hid.device?.productName||'Hitbox 配置接口';}
@@ -1129,7 +1346,7 @@ function stableJson(value){
 function sameData(a,b){return stableJson(a)===stableJson(b);}
 function hardwareSide(h){
  const x=copy(h||{});
- if(x.defaults){delete x.defaults.debounce_ms;delete x.defaults.deep_sleep_min;}
+ if(x.defaults){delete x.defaults.debounce_ms;delete x.defaults.deep_sleep_min;delete x.defaults.usb_mode;}
  return x;
 }
 function geometrySide(p){
@@ -1190,25 +1407,30 @@ function configIssues(conv){
 }
 function setApplied(profile,generation,source){
  const layout=v1ProfileToLayout(profile);
- applied={layout,options:{...settingsOf(),mode:state.mode,debounce:profile.hardware.defaults.debounce_ms,sleep:profile.hardware.defaults.deep_sleep_min,lock:false,mix:false,stick:'dpad',psSwap:false},profile:copy(profile),generation:Number(generation)||0,source:source||'read',readAt:Date.now()};
+ const usb=profile?.hardware?.defaults?.usb_mode;
+ const mode=usb==='xinput'?'x':usb==='hid'?'hid':state.mode;
+ applied={layout,options:{...settingsOf(),mode,debounce:profile.hardware.defaults.debounce_ms,sleep:profile.hardware.defaults.deep_sleep_min,lock:false,mix:false,stick:'dpad',psSwap:false},profile:copy(profile),generation:Number(generation)||0,source:source||'read',readAt:Date.now()};
  sync();
 }
 function wiredDevicePid(){const d=device.hid.device;if(!d)return null;const pid=Number(d.productId);return Number.isFinite(pid)?pid:null;}
 function wiredProtocolNotice(){
  if(!device.connected)return null;
  const pid=wiredDevicePid();
- if(pid===0x5285)return {cls:'good',text:'CAFE:5285 有线连接 · 实际有线协议：Generic HID · 方向帽 + Button 1–19（A1–A14 = Button 1–14，F1–F5 = Button 15–19）。XInput 仅作映射参考，不会切换有线协议或接收器输出。'};
- if(pid===0x5284)return {cls:'warn',text:'CAFE:5284 旧版连接 · 仅支持 WebHID 配置接口，无标准 HID 控制器接口。输入模式与 XInput 仅作映射参考，不会改变设备模式。'};
- return {cls:'warn',text:'已连接（型号未识别）· 输入模式与 XInput 仅作映射参考，不会改变设备模式。'};
+ if(pid===0x5286)return {cls:'good',text:'CAFE:5286 有线连接 · XInput + WebHID · 当前 USB 输出为 XInput。更改 USB 模式后请重新插拔。'};
+ if(pid===0x5285)return {cls:'good',text:'CAFE:5285 有线连接 · HID + WebHID · 当前 USB 输出为 Generic HID（方向帽 + Button 1–19）。更改 USB 模式后请重新插拔。'};
+ if(pid===0x5284)return {cls:'warn',text:'CAFE:5284 旧版连接 · 配置仍可读取，但仅支持原有 HID 单输出映射；XInput、组合键、解除输出或重复映射需新版固件（CAFE:5285 HID / 5286 XInput）。'};
+ return {cls:'warn',text:'已连接（型号未识别）· 配置可读取；XInput 与 HID 模式需新版固件（CAFE:5285/5286）。'};
 }
 function wiredProtocolNote(){
  const pid=device.connected?wiredDevicePid():null;
- if(pid===0x5284)return '当前连接 CAFE:5284 旧版固件：仅支持 WebHID 配置接口，没有标准 HID 控制器接口；输入模式与 XInput 仅作映射参考，不会改变设备模式。';
- return '新版 CAFE:5285 有线连接使用 Generic HID：方向帽 + Button 1–19（A1–A14 = Button 1–14，F1–F5 = Button 15–19）。接收器（默认 8K HID）使用另一套 23 按钮编号：方向 = Button 1–4，A1–A14 = Button 5–18，F1–F5 = Button 19–23。页面中的 XInput 仅作映射参考，不会切换有线协议或接收器 USB 输出模式。';
+ if(pid===0x5284)return '当前连接 CAFE:5284 旧版固件：配置仍可读取，但只支持原有 HID 单输出映射；XInput、组合键、解除输出或重复映射需新版固件（CAFE:5285 HID / 5286 XInput）。';
+ if(pid===0x5286)return '已连接 XInput 手柄，可同时使用网页配置。';
+ if(pid===0x5285)return '已连接 Generic HID 手柄。切换到 XInput 后请重新插拔 USB。';
+ return '本体支持 XInput 和 Generic HID。切换协议后请重新插拔 USB。';
 }
 function renderConnectionUi(){
  const pid=device.connected?wiredDevicePid():null;
- const protocol=pid===0x5285?' · 实际有线协议 Generic HID':'';
+ const protocol=pid===0x5286?' · XInput + WebHID':pid===0x5285?' · HID + WebHID':pid===0x5284?' · 旧版 WebHID':'';
  const el=$('#connStatus');if(el)el.textContent=device.connected?`已连接 · ${deviceDisplayName()} · 固件 ${firmwareVersion()}${protocol}`:(applied?`未连接 · 上次设备确认 ${formatTime(applied.readAt)}`:'设备未连接');
  const b=$('#connectBtn');if(b){b.textContent=device.connected?'断开连接':'连接设备';b.disabled=deviceBusy;}
  const notice=$('#wiredNotice');
@@ -1383,6 +1605,9 @@ function updateConnectionStatic(){
  renderConnectionUi();
 }
 $('#connectBtn')?.addEventListener('click',toggleConnection);
+document.addEventListener('change',e=>{
+ if(e.target?.classList?.contains('combo-out'))return setCombo($$('.combo-out:checked').map(x=>x.value));
+});
 $('#v3file')?.addEventListener('change',async e=>{
  const file=e.target.files?.[0];if(file)await importProfileFile(file);e.target.value='';
 });

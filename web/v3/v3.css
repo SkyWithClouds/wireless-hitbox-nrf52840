@@ -198,4 +198,10 @@ header .bar,.wrap,.dockIn{width:95%}.wrap{margin:10px auto}.barright,.barleft{mi
 #realInfo{min-height:18px;overflow-wrap:anywhere}
 .wiredNotice{margin-bottom:14px;padding:11px 14px;border:1px solid #9bd7bd;border-radius:6px;background:#eaf8f1;color:#11623f;font-size:14px;font-weight:600;line-height:1.55}
 .wiredNotice.warn{border-color:#f1cd8b;background:#fff6e5;color:#8a4d00}
+.comboBox{margin:10px 0;padding:10px;border:1px solid var(--line);border-radius:6px;background:var(--soft)}
+.comboGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px 10px;max-height:210px;overflow:auto;margin-top:7px}
+.combo-item{font-size:13px;line-height:1.35}
+.comboChips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.combo-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 4px 3px 8px;border:1px solid var(--line);border-radius:999px;background:#fff;font-size:12px}
+.combo-chip button{border:0;background:transparent;color:var(--danger);cursor:pointer;font-size:15px;line-height:1;padding:0 4px}
 @media(max-width:800px){#connStatus{display:block;max-width:38vw;font-size:12px}}

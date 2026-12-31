@@ -5,7 +5,14 @@ import {
   layoutMetadata,
   gpioName,
 } from '../schema.mjs';
-import { defaults, modes, previewModes, fixedWritableModes } from './tables.mjs';
+import {
+  defaults,
+  modes,
+  previewModes,
+  fixedWritableModes,
+  normalizeOutputs,
+  usbModeForMode,
+} from './tables.mjs';
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
@@ -74,16 +81,32 @@ function cutoutsOf(profileLayout) {
   return out;
 }
 
+function keyActionOutputs(key) {
+  if (Array.isArray(key.outputs)) {
+    return [...new Set(key.outputs.filter((action) => actions.includes(action)))];
+  }
+  return actions.includes(key.action) ? [key.action] : [];
+}
+
+function outputsEqual(a, b) {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+function isSelfOutputs(outputs, action) {
+  return outputs.length === 1 && outputs[0] === action;
+}
+
 /**
  * Convert an official/imported hitbox-profile/v1 into the editable v3 layout model.
- * The v3 model keeps per-mode preview bindings; for v1 devices those preview tables
- * are always derived from the stored logical action.
+ * key.action remains the unique physical slot; optional key.outputs lists the
+ * logical actions emitted by that slot (omitted = itself, [] = disabled).
+ * Every preview mode is derived from those logical outputs.
  */
 export function v1ProfileToLayout(profile) {
   const board = profile.layout.board;
   const count = profile.keys.length;
   let kind = 'custom';
-  if (Math.abs(board.width - 200) < 0.01 && Math.abs(board.height - 100) < 0.01 && count === 19)
+  if (Math.abs(board.width - 200) < 0.01 && Math.abs(board.height - 100) < 0.01 && [18,19].includes(count))
     kind = 'twenty';
   else if (Math.abs(board.width - 301) < 0.01 && Math.abs(board.height - 201) < 0.01 && count === 17)
     kind = 'micro';
@@ -109,11 +132,19 @@ export function v1ProfileToLayout(profile) {
     return key;
   });
 
-  const maps = Object.fromEntries(Object.keys(modes).map((m) => [m, {}]));
-  for (const key of keys) {
-    const index = actions.indexOf(key.action);
-    for (const mode of Object.keys(modes))
-      maps[mode][key.id] = index >= 0 ? defaults[mode][index] || '禁用' : '禁用';
+  const modeKeys = Object.keys(modes);
+  const maps = Object.fromEntries(modeKeys.map((m) => [m, {}]));
+  for (const rawKey of profile.keys) {
+    const selected = keyActionOutputs(rawKey);
+    for (const mode of modeKeys) {
+      const list = [];
+      for (const action of selected) {
+        const index = actions.indexOf(action);
+        const value = index >= 0 ? defaults[mode]?.[index] : null;
+        if (value && value !== '禁用' && !list.includes(value)) list.push(value);
+      }
+      maps[mode][rawKey.id] = list;
+    }
   }
 
   const layout = {
@@ -176,9 +207,9 @@ function featureIssues(draft, options) {
   const mode = options.mode;
   if (!fixedWritableModes.includes(mode)) {
     const why = previewModes.includes(mode)
-      ? '仅预览，v1 本体不支持该输入模式'
-      : 'v1 本体不支持该输入模式';
-    add(`${modeLabel(mode)} ${why}；写入的是逻辑动作，不能更改接收器 USB 输出模式，也不会切换有线协议（CAFE:5285 实机固定为 Generic HID），XInput 仅作映射参考`);
+      ? '仅预览，设备只支持 XInput 与 HID 模式写入'
+      : '设备只支持 XInput 与 HID 模式写入';
+    add(`${modeLabel(mode)} ${why}`);
   }
   if (options.mix) add('键鼠混合输入仅预览，v1 本体无法保存');
   if (options.stick && options.stick !== 'dpad')
@@ -196,23 +227,24 @@ function featureIssues(draft, options) {
 }
 
 /**
- * Project the v3 draft onto the single logical-action table stored by v1 firmware.
- * XInput is only a mapping reference. Wired CAFE:5285 outputs Generic HID
- * (hat switch + Button 1..19 for A1..A14/F1..F5). The default 8K HID receiver
- * on PCB4_1 (AT32 receiver/device.c, 7d0ea8e) uses a different fixed 23-button
- * table: directions = Button 1..4, A1..A14 = Button 5..18, F1..F5 = Button
- * 19..23. v1 stores logical actions and each output converts with its own table.
- * Representable rebindings become the matching 23-bit logical action. Anything
- * unrepresentable is reported as a blocking issue instead of being dropped.
+ * Project the v3 draft onto the v1 profile stored by firmware.
+ *
+ * key.action remains the unique physical slot; the selected outputs of the
+ * current XInput/HID mode are written as logical action masks in key.outputs
+ * (omitted when it is just the slot itself, [] when disabled). Duplicate
+ * outputs across keys and multiple outputs on one key are valid; GPIO
+ * uniqueness and hardware validation stay enforced by validateProfile.
+ * XInput consumes 5286 (XInput + WebHID); HID consumes 5285 (HID + WebHID).
  */
 export function convertDraftToProfile(draft, options, pselResetMask = 0n) {
   const issues = featureIssues(draft, options);
   const errors = [];
   const actionMap = [];
   const mode = options.mode;
-  const table = defaults[mode];
   const writableMode = fixedWritableModes.includes(mode);
+  const usbMode = usbModeForMode(mode);
   const keysIn = draft?.board?.keys || [];
+  const plans = new Map();
 
   if (!keysIn.length) issues.push('布局没有按键');
   const shell = draft?.board?.shell || { x: 0, y: 0, w: 0, h: 0, r: 0 };
@@ -225,82 +257,61 @@ export function convertDraftToProfile(draft, options, pselResetMask = 0n) {
     if (key.bean) issues.push(`${label} 为弯豆键，v1 配置仅支持圆键或矩形键`);
     if (!key.bean && !(key.d > 0) && !(key.w > 0 && key.h > 0))
       issues.push(`${label} 缺少有效的按键尺寸`);
-  }
+    if (!actions.includes(key.action)) issues.push(`${label} 的物理槽位动作「${key.action}」无效`);
 
-  const used = new Map();
-  const disabledKeys = [];
-  if (writableMode && table) {
-    for (const key of keysIn) {
-      const output = draft.maps?.[mode]?.[key.id] || '禁用';
-      const prev = key.action;
-      if (output === '禁用') {
-        disabledKeys.push({ key, output });
-        continue;
-      }
-      const candidates = outputCandidates(mode, output);
-      if (!candidates.length) {
-        issues.push(
-          `${key.label || key.id} 的输出「${output}」在 v1 ${modeLabel(mode)} 固定输出表中没有对应逻辑动作`,
-        );
-        actionMap.push({ id: key.id, label: key.label, output, action: null, previous: prev });
-        continue;
-      }
-      let target = candidates.includes(prev) ? prev : candidates[0];
-      if (used.has(target)) {
-        const free = candidates.find((a) => !used.has(a));
-        if (free) target = free;
-        else {
-          issues.push(
-            `${key.label || key.id} 与 ${used.get(target)} 争用逻辑动作 ${target}，无法写入`,
-          );
-          actionMap.push({ id: key.id, label: key.label, output, action: null, previous: prev });
-          continue;
-        }
-      }
-      used.set(target, key.id);
-      actionMap.push({ id: key.id, label: key.label, output, action: target, previous: prev });
-    }
+    const outputLabels = normalizeOutputs(draft.maps?.[mode]?.[key.id]);
+    const outputText = outputLabels.join(' + ') || '禁用';
 
-    const disabledSlots = table
-      .map((out, i) => (out === '禁用' ? actions[i] : null))
-      .filter(Boolean);
-    for (const { key, output } of disabledKeys) {
-      const prev = key.action;
-      let target =
-        disabledSlots.includes(prev) && !used.has(prev)
-          ? prev
-          : disabledSlots.find((a) => !used.has(a));
-      if (!target) {
-        issues.push(
-          `${key.label || key.id} 设为禁用：v1 ${modeLabel(mode)} 固定表没有空闲的禁用逻辑槽位`,
-        );
-        actionMap.push({ id: key.id, label: key.label, output, action: null, previous: prev });
-        continue;
-      }
-      used.set(target, key.id);
-      actionMap.push({ id: key.id, label: key.label, output, action: target, previous: prev });
-    }
-  } else {
-    for (const key of keysIn) {
-      const output = draft.maps?.[mode]?.[key.id] || '禁用';
+    if (!writableMode) {
       actionMap.push({
         id: key.id,
         label: key.label,
-        output,
+        output: outputText,
+        outputs: null,
         action: null,
         previous: key.action,
       });
+      continue;
     }
+
+    const mappedActions = [];
+    let failed = false;
+    for (const output of outputLabels) {
+      const candidates = outputCandidates(mode, output);
+      if (!candidates.length) {
+        issues.push(
+          `${key.label || key.id} 的输出「${output}」在 ${modeLabel(mode)} 固定输出表中没有对应逻辑动作`,
+        );
+        failed = true;
+        continue;
+      }
+      const target = candidates[0];
+      if (!mappedActions.includes(target)) mappedActions.push(target);
+    }
+    if (mappedActions.length > 23) {
+      issues.push(`${label} 同时选择的输出超过 23 个`);
+      failed = true;
+    }
+    actionMap.push({
+      id: key.id,
+      label: key.label,
+      output: outputText,
+      outputs: failed ? null : mappedActions,
+      action: mappedActions.length === 1 && !failed ? mappedActions[0] : null,
+      previous: key.action,
+    });
+    if (!failed) plans.set(key.id, mappedActions);
   }
 
-  // Keep actionMap in the physical key display order even when some entries failed.
+  // Keep actionMap in the physical key display order.
   const byId = new Map(actionMap.map((entry) => [entry.id, entry]));
   const orderedMap = keysIn.map(
     (key) =>
       byId.get(key.id) || {
         id: key.id,
         label: key.label,
-        output: draft.maps?.[mode]?.[key.id] || '禁用',
+        output: normalizeOutputs(draft.maps?.[mode]?.[key.id]).join(' + ') || '禁用',
+        outputs: null,
         action: null,
         previous: key.action,
       },
@@ -310,18 +321,24 @@ export function convertDraftToProfile(draft, options, pselResetMask = 0n) {
   let hw = null;
   let layoutBytes = null;
   let payload = null;
+  let requiresExtension = usbMode === 'xinput';
   const convertedKeys = [];
-  if (writableMode && orderedMap.every((entry) => entry.action)) {
+  if (writableMode && orderedMap.every((entry) => Array.isArray(entry.outputs))) {
     for (const key of keysIn) {
       const entry = byId.get(key.id);
+      const outputs = entry.outputs;
       const out = {
         id: key.id,
         label: key.label,
         gpio: key.gpio,
-        action: entry.action,
+        action: key.action,
         x: key.x,
         y: key.y,
       };
+      if (!isSelfOutputs(outputs, key.action)) {
+        out.outputs = outputs;
+        requiresExtension = true;
+      }
       if (key.bean) continue;
       if (key.d > 0) {
         out.shape = 'circle';
@@ -346,6 +363,7 @@ export function convertDraftToProfile(draft, options, pselResetMask = 0n) {
       deep_sleep_min: Number.isInteger(options.sleep)
         ? options.sleep
         : basics.hardware.defaults.deep_sleep_min,
+      usb_mode: usbMode,
     };
     profile = {
       schema: 'hitbox-profile/v1',
@@ -380,9 +398,13 @@ export function convertDraftToProfile(draft, options, pselResetMask = 0n) {
     }
   }
 
-  const changed = orderedMap.filter((entry) => entry.action && entry.action !== entry.previous);
+  const changed = orderedMap.filter(
+    (entry) => Array.isArray(entry.outputs) && !isSelfOutputs(entry.outputs, entry.previous),
+  );
   return {
     mode,
+    usbMode,
+    requiresExtension,
     canWrite: issues.length === 0 && Boolean(profile && hw && layoutBytes && payload),
     issues,
     errors,
@@ -400,7 +422,8 @@ export function convertDraftToProfile(draft, options, pselResetMask = 0n) {
 export function profileSummary(profile) {
   if (!profile) return '';
   const gpioCount = profile.keys.filter((k) => k.gpio).length;
-  return `${profile.meta.name} · ${profile.keys.length} 键 / ${gpioCount} 引脚 · ${profile.layout.board.width} × ${profile.layout.board.height} mm`;
+  const usb = profile.hardware?.defaults?.usb_mode === 'xinput' ? 'XInput' : 'HID';
+  return `${profile.meta.name} · ${profile.keys.length} 键 / ${gpioCount} 引脚 · ${profile.layout.board.width} × ${profile.layout.board.height} mm · ${usb}`;
 }
 
 export function gpioLabel(n) {
