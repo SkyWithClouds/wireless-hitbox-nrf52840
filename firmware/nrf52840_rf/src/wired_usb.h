@@ -50,6 +50,7 @@ void wired_gamepad_tx_update(wired_gamepad_tx_t *tx,
                              const uint8_t report[WIRED_GAMEPAD_REPORT_LEN]);
 void wired_gamepad_tx_sent(wired_gamepad_tx_t *tx,
                            const uint8_t report[WIRED_GAMEPAD_REPORT_LEN]);
+bool wired_gamepad_tx_pending(const wired_gamepad_tx_t *tx);
 
 // Non-blocking USBD start sequence: init -> wait for all power/clock events ->
 // ready. No flag is waited for in a busy loop here.

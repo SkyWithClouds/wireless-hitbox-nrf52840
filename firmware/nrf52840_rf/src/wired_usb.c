@@ -143,6 +143,11 @@ void wired_gamepad_tx_sent(wired_gamepad_tx_t *tx,
     tx->pending=memcmp(tx->desired,tx->last,WIRED_GAMEPAD_REPORT_LEN)!=0;
 }
 
+bool wired_gamepad_tx_pending(const wired_gamepad_tx_t *tx)
+{
+    return tx->pending;
+}
+
 wired_usb_boot_action_t wired_usb_boot_step(wired_usb_boot_t *boot,
                                             const wired_usb_boot_inputs_t *in)
 {
