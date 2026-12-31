@@ -442,7 +442,8 @@ export async function exerciseV3Review(browser) {
     const dock = await page.innerText('#dock');
     assert.match(dock, /待写入设备配置/);
     assert.doesNotMatch(dock, /与设备一致/);
-    assert.equal(await page.isDisabled('#apply'), false);
+    // Legacy 5284 cannot accept the active XInput configuration.
+    assert.equal(await page.isDisabled('#apply'), true);
     assert.match(dock, /写入设备配置/);
 
     await page.click('#connectBtn');

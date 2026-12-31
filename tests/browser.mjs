@@ -401,7 +401,7 @@ async function exerciseV3(browser) {
     });
     await page.evaluate(() => {
       const fake = Object.assign(new EventTarget(), {
-        productName: 'Simulated V3 Universal Hitbox TX',
+        productName: 'Simulated V3 Universal Hitbox TX', productId: 0x5286,
         async open() {
           this.opened = true;
         },
@@ -431,6 +431,7 @@ async function exerciseV3(browser) {
     await page.locator('.key[data-id="U11"]').click();
     await page.selectOption('#binding', 'B');
     await page.locator('.combo-out[value="X"]').check();
+    await page.screenshot({path:'evidence/xinput-combo.png',fullPage:true});
     assert.equal(await page.locator('.combo-out:checked').count(), 2);
     assert.equal(await page.isDisabled('#apply'), false);
     await page.click('#apply');
