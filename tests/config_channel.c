@@ -217,7 +217,9 @@ static void test_tx_session(void)
         bool done = cfg_tx_accept_request(&tx, frame, out, &tid);
         if (i == 7) assert(done);
     }
-    assert(cfg_frame_fragment(CFG_MAGIC_REQUEST, 0, 0, req, frame));
+    assert(!cfg_frame_fragment(CFG_MAGIC_REQUEST, 0, 0, req, frame));
+    frame[1] = 0;
+    frame[11] = hitbox_crc8_maxim(frame,11);
     assert(!cfg_tx_accept_request(&tx, frame, out, &tid));
 }
 

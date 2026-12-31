@@ -24,7 +24,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: SkyWithClouds/wireless-hitbox-at32f405
-          ref: 8b0a1575cdef87222073d856ae656688ae0486cb
+          ref: 94014861a9d686a1e5684ac6f39a0460ef3b5cec
           path: peer
           persist-credentials: false
       - name: Verify protocol and golden-vector parity
