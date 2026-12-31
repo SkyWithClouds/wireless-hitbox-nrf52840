@@ -149,7 +149,7 @@ void wired_gamepad_tx_submitted(wired_gamepad_tx_t *tx)
 {
     // tud_hid_n_report() only queues the transfer; wait for TinyUSB's
     // complete callback before treating it as delivered to the host.
-    memcpy(tx->inflight,tx->desired,WIRED_GAMEPAD_REPORT_LEN);
+    memcpy(tx->inflight_report,tx->desired,WIRED_GAMEPAD_REPORT_LEN);
     tx->inflight=true;
     tx->pending=false;
 }
@@ -157,7 +157,7 @@ void wired_gamepad_tx_submitted(wired_gamepad_tx_t *tx)
 void wired_gamepad_tx_completed(wired_gamepad_tx_t *tx)
 {
     if(!tx->inflight)return;
-    memcpy(tx->last,tx->inflight,WIRED_GAMEPAD_REPORT_LEN);
+    memcpy(tx->last,tx->inflight_report,WIRED_GAMEPAD_REPORT_LEN);
     tx->have_last=true;
     tx->inflight=false;
     tx->pending=memcmp(tx->desired,tx->last,WIRED_GAMEPAD_REPORT_LEN)!=0;

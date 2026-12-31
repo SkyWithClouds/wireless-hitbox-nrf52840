@@ -56,7 +56,7 @@ void wired_gamepad_report(uint32_t logical_buttons, bool locked,
 // edge is retried; callbacks after reset are ignored as stale.
 typedef struct {
     uint8_t last[WIRED_GAMEPAD_REPORT_LEN];
-    uint8_t inflight[WIRED_GAMEPAD_REPORT_LEN];
+    uint8_t inflight_report[WIRED_GAMEPAD_REPORT_LEN];
     uint8_t desired[WIRED_GAMEPAD_REPORT_LEN];
     bool have_last;
     bool inflight;
