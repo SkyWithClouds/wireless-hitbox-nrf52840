@@ -208,6 +208,7 @@ const pointers=new Map();
 function clearTest(){pointers.clear();held.clear();tested.clear();log=[]}
 function edit(fn){
  const prev=snapshot();fn(draft);board=draft.board;
+ syncDraftDefaults();
  if(!same(snapshot(),prev)){undo.push(prev);if(undo.length>80)undo.shift();redo=[];sync();clearTest()}
  render();
 }
@@ -223,14 +224,16 @@ function step(back){
 }
 function layoutRows(a,b,oldOpts=state,newOpts=state){
  const rows=[];
- if(!same(a.board.shell,b.board.shell)){
+ if(!sameData(a.board.shell,b.board.shell)){
   const info=s=>s.w+' × '+s.h+' mm · '+s.x+', '+s.y;
   rows.push(['外壳',info(a.board.shell),info(b.board.shell)]);
  }
+ rows.push(...hardwareDiffRows(a.hardware,b.hardware));
+ rows.push(...geometryDiffRows(a.profileLayout,b.profileLayout));
  const allKeys=new Map([...a.board.keys,...b.board.keys].map(k=>[k.id,k]));
  for(const k of allKeys.values()){
   const left=byId(a.board.keys,k.id),right=byId(b.board.keys,k.id);
-  if(!same(left,right)){
+  if(!sameData(left,right)){
    const describe=t=>t?(t.gpio||'未接')+' · '+t.x+', '+t.y+' · '+(t.bean?t.bean.theta_deg+'°':t.d?'Ø'+t.d:t.w+' × '+t.h):'无';
    rows.push([k.label+' · '+k.id,describe(left),describe(right)]);
   }
@@ -275,7 +278,10 @@ function blockers(){
  return ls;
 }
 function changeTo(i){
- idx=i;keyId='';assignDraft(copy(library[i]));undo=[];redo=[];clearTest();searchTerm='';sync();changeView(0);
+ idx=i;keyId='';assignDraft(copy(library[i]));
+ syncStateDefaultsFromLayout(library[i],{baseline:true});
+ syncDraftDefaults();
+ undo=[];redo=[];clearTest();searchTerm='';sync();changeView(0);
  toast('已载入「'+draft.name+'」供编辑，设备配置未改变。');
 }
 function switchLayout(i){
@@ -286,18 +292,19 @@ function switchLayout(i){
  confirmBox('切换编辑布局',intro,'确认切换',()=>changeTo(i));
 }
 function saveLocal(){
+ syncDraftDefaults();
  library[idx]=copy(draft);state.saved=settingsOf();sync();
 }
 function saveDialog(then,leaving=false,intro=''){
  if(!dirty())return then?.();
  const hasLayout=layoutChanged();
- const list=leaving?layoutRows(current(),draft):fromLocal();
+ const list=leaving?[...defaultDiffRows(current(),draft),...layoutRows(current(),draft)]:fromLocal();
  dialog(leaving?'切换前处理当前布局':'保存到本地',intro+`<p>本地配置「${html(current().name)}」的改动</p>`+table(list)+note(leaving?'只处理当前板的修改，通用设置继续保留。':'只保存在此浏览器。输入模式和通用设置由所有布局共享。'),
  (leaving?btn('discard','放弃本板修改','danger'):'')+cancel()+(hasLayout?btn('copy','新建副本…'):'')+btn('replace',leaving?'覆盖本地并切换':hasLayout?'覆盖本地':'保存设置','primary'),a=>{
   if(a==='copy')return newDialog(true,then,leaving);
   if(a==='discard'){close();assignDraft(copy(current()));undo=[];redo=[];sync();then();return}
   if(a==='replace'){
-   if(leaving){library[idx]=copy(draft);sync()}else saveLocal();
+   if(leaving){syncDraftDefaults();library[idx]=copy(draft);sync()}else saveLocal();
    close();render();toast(noStore?'浏览器存储不可用，仅本次有效。':'已保存到本地。设备配置未改变。');then?.();
   }
  });
@@ -407,7 +414,7 @@ async function commitApply(name,changed){
   idx=prevIdx;draft.name=prevName;state.saved=prevSaved;undo=prevUndo;redo=prevRedo;
   try{
    if(device.connected){const rb=await device.readConfig();deviceInfo=device.info;updatePselMask(deviceInfo);const p=decodeProfile(rb);setApplied(p,generationOf(deviceInfo),'recover-read');}
-  }catch{}
+  }catch{if(device.connected){applied=null;sync();}}
   toast('写入失败：'+(error.message||String(error)));
  }finally{
   deviceBusy=false;setModalBusy(false);
@@ -794,7 +801,7 @@ function renderEnergy(){
 function energy(){
  return `<div class="panel block" style="margin-bottom:16px"><h2>连接偏好</h2>
  <div class="grid hint">${field('接入 USB 时',select('route',[['auto','有数据优先有线，只有供电继续无线'],['charge','只充电，继续使用无线'],['manage','进入维护，暂停游戏']],state.route,'连接偏好'))}
- ${field('无操作时进入深睡眠',select('sleep',[0,1,5,10,15,30,60].map(n=>[n,n?n+' 分钟':'不自动休眠']),state.sleep,'休眠时间'))}</div>
+ ${field('无操作时进入深睡眠',select('sleep',sleepOptions(),state.sleep,'休眠时间'))}</div>
  <div class="hint">${note('连接偏好仅作为本地预览保存，v1 本体不保存；休眠时间会写入配置页 deep_sleep_min。')}</div></div>
  <div class="grid"><div class="panel block columns"><div class="spread"><h2>本体电池</h2><span class="chip">${device.connected?'设备遥测':'未连接'}</span></div><div id="reading"></div>
  <div id="telemetryNote"></div>
@@ -903,7 +910,7 @@ function backup(){
 function restoreLayout(){
  const fresh=makeLayout(draft.kind);
  confirmBox('恢复原始布局','当前草稿将恢复为「'+(stockBoards[draft.kind]?.name||draft.name)+'」出厂参考值。保留配置名称，保存前可撤销。','恢复',()=>{
-  edit(d=>{d.board=fresh.board;board=d.board;d.maps=fresh.maps;d.send=fresh.send;d.boot=fresh.boot;d.hardware=fresh.hardware;d.meta=fresh.meta;d.profileLayout=fresh.profileLayout;keyId=board.keys[0]?.id||''});
+  edit(d=>{d.board=fresh.board;board=d.board;d.maps=fresh.maps;d.send=fresh.send;d.boot=fresh.boot;d.hardware=copy(fresh.hardware);d.meta=fresh.meta;d.profileLayout=fresh.profileLayout;keyId=board.keys[0]?.id||'';syncStateDefaultsFromLayout(fresh);});
  });
 }
 function bootEditor(){
@@ -1109,6 +1116,68 @@ function deviceDisplayName(){return device.hid.device?.productName||'Hitbox 配�
 function firmwareVersion(){const i=deviceInfo||device.info;return i?[...i.slice(0,3)].join('.'):'—';}
 function generationOf(info=deviceInfo){if(!info)return 0;return new DataView(info.buffer,info.byteOffset,info.byteLength).getUint32(6,true);}
 function updatePselMask(info){if(!info||info.length<33){pselResetMask=0n;return;}let m=0n;for(let i=0;i<8;i++)m|=BigInt(info[25+i])<<(8n*BigInt(i));pselResetMask=m;}
+function stableJson(value){
+ if(value===undefined)return 'null';
+ if(value===null||typeof value!=='object')return JSON.stringify(value);
+ if(Array.isArray(value))return '['+value.map(stableJson).join(',')+']';
+ return '{'+Object.keys(value).sort().filter(k=>value[k]!==undefined).map(k=>JSON.stringify(k)+':'+stableJson(value[k])).join(',')+'}';
+}
+function sameData(a,b){return stableJson(a)===stableJson(b);}
+function hardwareSide(h){
+ const x=copy(h||{});
+ if(x.defaults){delete x.defaults.debounce_ms;delete x.defaults.deep_sleep_min;}
+ return x;
+}
+function geometrySide(p){
+ const x=p||{};
+ return {units:x.units,origin:x.origin,cutouts:x.cutouts||[],oled_box:Object.prototype.hasOwnProperty.call(x,'oled_box')?x.oled_box:null};
+}
+function hardwareDiffRows(a,b){
+ const left=hardwareSide(a),right=hardwareSide(b);
+ const keys=[...new Set([...Object.keys(left),...Object.keys(right)])].filter(k=>!sameData(left[k],right[k]));
+ if(!keys.length)return [];
+ if(keys.length===1){const k=keys[0];return [['硬件 · '+k,JSON.stringify(left[k]??null),JSON.stringify(right[k]??null)]];}
+ return [['硬件配置',JSON.stringify(Object.fromEntries(keys.map(k=>[k,left[k]??null]))),JSON.stringify(Object.fromEntries(keys.map(k=>[k,right[k]??null])))]];
+}
+function geometryDiffRows(a,b){
+ const left=geometrySide(a),right=geometrySide(b);
+ const keys=[...new Set([...Object.keys(left),...Object.keys(right)])].filter(k=>!sameData(left[k],right[k]));
+ if(!keys.length)return [];
+ const names={units:'单位',origin:'原点',cutouts:'开孔',oled_box:'OLED 区域'};
+ if(keys.length===1){const k=keys[0];return [['布局 · '+(names[k]||k),JSON.stringify(left[k]??null),JSON.stringify(right[k]??null)]];}
+ return [['布局几何/开孔',JSON.stringify(left),JSON.stringify(right)]];
+}
+function ensureDefaults(container){
+ if(!container.hardware)container.hardware=copy(DEFAULT_HARDWARE);
+ if(!container.hardware.defaults)container.hardware.defaults=copy(DEFAULT_HARDWARE.defaults);
+ return container.hardware.defaults;
+}
+function validDebounce(v){return Number.isInteger(v)?Math.max(1,Math.min(10,v)):DEFAULT_HARDWARE.defaults.debounce_ms;}
+function validSleep(v){return Number.isInteger(v)?Math.max(0,Math.min(120,v)):DEFAULT_HARDWARE.defaults.deep_sleep_min;}
+function syncDraftDefaults(){
+ const d=ensureDefaults(draft);
+ state.debounce=validDebounce(state.debounce);
+ state.sleep=validSleep(state.sleep);
+ d.debounce_ms=state.debounce;
+ d.deep_sleep_min=state.sleep;
+}
+function syncStateDefaultsFromLayout(layout,{baseline=false}={}){
+ const d=layout?.hardware?.defaults||{};
+ if(Number.isInteger(d.debounce_ms))state.debounce=validDebounce(d.debounce_ms);
+ if(Number.isInteger(d.deep_sleep_min))state.sleep=validSleep(d.deep_sleep_min);
+ if(baseline&&state.saved){state.saved.debounce=state.debounce;state.saved.sleep=state.sleep;}
+}
+function defaultDiffRows(a,b){
+ const rows=[],da=a?.hardware?.defaults||{},db=b?.hardware?.defaults||{};
+ if(da.debounce_ms!==db.debounce_ms)rows.push(['按键消抖',(da.debounce_ms??'—')+' ms',(db.debounce_ms??'—')+' ms']);
+ if(da.deep_sleep_min!==db.deep_sleep_min)rows.push(['休眠时间',da.deep_sleep_min?da.deep_sleep_min+' 分钟':'关闭',db.deep_sleep_min?db.deep_sleep_min+' 分钟':'关闭']);
+ return rows;
+}
+function sleepOptions(){
+ const list=[0,1,5,10,15,30,60];
+ if(!list.includes(state.sleep))list.push(state.sleep);
+ return list.sort((a,b)=>a-b).map(n=>[n,n?n+' 分钟':'不自动休眠']);
+}
 function configIssues(conv){
  const c=conv||convertDraftToProfile(draft,state,pselResetMask),ls=[];
  for(const issue of c.issues)if(!ls.includes(issue))ls.push(issue);
@@ -1162,13 +1231,18 @@ async function toggleConnection(){
    try{
     const payload=await device.readConfig();deviceInfo=device.info;updatePselMask(deviceInfo);
     const profile=decodeProfile(payload);
+    const validation=validateProfile(profile,pselResetMask);
+    if(validation.length)throw Error(validation.map(e=>e.path+' '+e.message).join('; '));
     setApplied(profile,generationOf(deviceInfo),'read');
     toast('已连接并读取设备当前配置（编辑稿保持不变）');
-   }catch(error){toast('已连接，但读取配置失败：'+(error.message||String(error)));}
+   }catch(error){
+    applied=null;sync();
+    toast('已连接，但读取配置失败：'+(error.message||String(error))+'；上次生效记录已失效');
+   }
   }else{applied=null;sync();toast('已连接，设备尚未配置');}
   await refreshTelemetry();
   startTelemetryPolling();
- }catch(error){toast(error.message||String(error));deviceInfo=null;telemetry=null;stopTelemetryPolling();}
+ }catch(error){if(device.connected){applied=null;sync();}toast(error.message||String(error));deviceInfo=null;telemetry=null;stopTelemetryPolling();}
  finally{deviceBusy=false;render();}
 }
 async function readDeviceToDraft(){
@@ -1184,12 +1258,14 @@ async function readDeviceToDraft(){
   if(validation.length)throw Error(validation.map(e=>e.path+' '+e.message).join('; '));
   setApplied(profile,generationOf(deviceInfo),'read');
   if(adoptLayout(v1ProfileToLayout(profile),'设备配置'))toast('已读取设备配置到编辑稿');
- }catch(error){toast(error.message||String(error));}
+ }catch(error){if(device.connected){applied=null;sync();}toast(error.message||String(error));}
  finally{deviceBusy=false;render();}
 }
 function adoptLayout(layout,source,quiet=false){
  if(!quiet&&layoutChanged()&&dirty()&&!confirm('当前修改尚未保存，确定用'+source+'替换编辑稿？'))return false;
  assignDraft(copy(layout));
+ syncStateDefaultsFromLayout(layout);
+ syncDraftDefaults();
  keyId=(board.keys.find(k=>k.action==='A1')||board.keys[0])?.id||'';
  undo=[];redo=[];clearTest();searchTerm='';sync();render();
  return true;
@@ -1295,6 +1371,18 @@ navigator.hid?.addEventListener('disconnect',async e=>{
 if(applied?.layout&&applied.profile){
  // Keep the last confirmed device snapshot self-consistent after reload.
  if(!applied.options)applied.options={...settingsOf(),mode:state.mode};
+}
+if(!state.defaultsV2){
+ const savedDeb=state.saved?.debounce,savedSleep=state.saved?.sleep;
+ if(state.saved){
+  const savedDefaults=ensureDefaults(library[idx]||draft);
+  if(Number.isInteger(savedDeb))savedDefaults.debounce_ms=validDebounce(savedDeb);
+  if(Number.isInteger(savedSleep))savedDefaults.deep_sleep_min=validSleep(savedSleep);
+ }
+ for(const entry of library)ensureDefaults(entry);
+ syncDraftDefaults();
+ state.defaultsV2=true;
+ sync();
 }
 
 render();
