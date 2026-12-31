@@ -368,7 +368,7 @@ function apply(){
  const actionRows=conv.actionMap.map(e=>`<tr><td>${html(labelOf(byId(board.keys,e.id)||{}))} · ${html(e.id)}</td><td>${html(e.output)}</td><td>${html(e.action||'—')}${e.action&&e.action!==e.previous?' <small>原 '+html(e.previous)+'</small>':''}</td></tr>`).join('');
  const desc=`<p>目标　设备 · ${html(deviceDisplayName())} · 固件 ${html(firmwareVersion())} · 代数 ${generationOf()}</p>
  <h3>布局「${html(draft.name)}」 · ${modes[state.mode]} · v1 逻辑动作</h3>
- ${note('v1 本体只保存物理键到逻辑动作的映射；有线 CAFE:5285 实机固定以 Generic HID 输出（方向帽 + Button 1–19：A1–A14 = Button 1–14，F1–F5 = Button 15–19），接收器按自身固定表转换。XInput 仅作映射参考，本次不会更改接收器 USB 输出模式，也不会切换有线协议。其它模式绑定不会写入设备，应用后将由逻辑动作重新推导预览。','warn')}
+ ${note('v1 本体只保存物理键到逻辑动作的映射。有线 CAFE:5285 使用 Generic HID 固定输出：方向帽 + Button 1–19（A1–A14 = Button 1–14，F1–F5 = Button 15–19）。接收器（默认 8K HID）使用独立的 23 按钮固定编号：方向 = Button 1–4，A1–A14 = Button 5–18，F1–F5 = Button 19–23。XInput 仅作映射参考，本次不会更改接收器 USB 输出模式，也不会切换有线协议。其它模式绑定不会写入设备，应用后将由逻辑动作重新推导预览。','warn')}
  <details open><summary>逻辑动作转换（${conv.actionMap.length} 键） ▾</summary><div class="diff"><table><thead><tr><th>实体键</th><th>目标输出</th><th>写入逻辑动作</th></tr></thead><tbody>${actionRows}</tbody></table></div></details>
  ${table(diffs)||note('与设备当前已确认配置一致。','good')}
  ${saveAs}${changed&&!same(localDiff,diffs)?'<details><summary>同时保存的本地改动 ▾</summary>'+table(localDiff)+'</details>':''}
@@ -445,11 +445,11 @@ function modeSettings(){
  const pointer=field('鼠标移动速度',select('speed',Array.from({length:10},(_,i)=>[i+1,(i+1)+' / 10']),state.speed,'鼠标移动速度'));
  const keyboardKeys=field('方向键快速映射',`<div class="flex">${btn('wasd','WASD')+btn('arrows','方向键')}</div>`);
  const mixed=toggle('mix','允许单键改为键盘输入',state.mix);
- const options=keyboard?keyboardKeys+pointer:m==='hid'?field('固定输出表（有线 / 接收器）','<input value="方向帽 + Button 1–19（A1–A14=Button 1–14，F1–F5=Button 15–19）" readonly>')+mixed:
+ const options=keyboard?keyboardKeys+pointer:m==='hid'?field('有线 Generic HID 固定表（CAFE:5285）','<input value="方向帽 + Button 1–19（A1–A14=Button 1–14，F1–F5=Button 15–19）" readonly>')+mixed:
   direction+(ps?toggle('psSwap',m==='ps4'?'交换触摸板和 Share':'交换触摸板和 Create',state.psSwap):m==='x'?mixed:'');
  const choose=field('布局配置',select('layout',[...library.map((l,i)=>[i,names(l)]),['new','＋ 新加布局…']],idx,'布局配置'));
  const modeNote=m==='hid'
-  ? 'Generic HID 固定表：方向 → 方向帽，A1–A14 → Button 1–14，F1–F5 → Button 15–19；有线 CAFE:5285 标准手柄和接收器 HID 映射均按此表。该模式只是逻辑映射参考，不能切换有线协议或接收器 USB 输出模式。'
+  ? '本页编辑表按有线 CAFE:5285 Generic HID：方向 → 方向帽，A1–A14 → Button 1–14，F1–F5 → Button 15–19。接收器（默认 8K HID）是另一套 23 按钮固定编号：方向 → Button 1–4，A1–A14 → Button 5–18，F1–F5 → Button 19–23。v1 只写入逻辑动作，切换输入模式不会切换有线协议或接收器 USB 输出模式。'
   : m==='x'
    ? 'XInput 仅作映射参考：v1 只写逻辑动作，不能切换有线协议（CAFE:5285 实机固定为 Generic HID）或接收器 USB 输出模式。'
    : '输入模式仅作逻辑映射或预览，不会切换有线协议或接收器 USB 输出模式。';
@@ -1197,14 +1197,14 @@ function wiredDevicePid(){const d=device.hid.device;if(!d)return null;const pid=
 function wiredProtocolNotice(){
  if(!device.connected)return null;
  const pid=wiredDevicePid();
- if(pid===0x5285)return {cls:'good',text:'已连接 CAFE:5285 · 实际有线协议：Generic HID（标准 USB HID 手柄，Windows joy.cpl 显示为 Generic HID）· 方向帽 + Button 1–19：A1–A14 = Button 1–14，F1–F5 = Button 15–19。XInput 仅作映射参考，页面不会切换有线协议或接收器 USB 输出模式。'};
- if(pid===0x5284)return {cls:'warn',text:'已连接 CAFE:5284（旧版单接口固件）· 仅提供 WebHID 配置接口，不含独立标准 HID 控制器接口；页面不会宣称它具备标准 HID 控制器模式。输入模式与 XInput 仅作映射参考，不会切换设备或接收器输出模式。'};
- return {cls:'warn',text:'已连接设备（PID 未识别）· 无法确认有线协议；输入模式与 XInput 仅作映射参考，不会切换设备或接收器输出模式。'};
+ if(pid===0x5285)return {cls:'good',text:'CAFE:5285 有线连接 · 实际有线协议：Generic HID · 方向帽 + Button 1–19（A1–A14 = Button 1–14，F1–F5 = Button 15–19）。XInput 仅作映射参考，不会切换有线协议或接收器输出。'};
+ if(pid===0x5284)return {cls:'warn',text:'CAFE:5284 旧版连接 · 仅支持 WebHID 配置接口，无标准 HID 控制器接口。输入模式与 XInput 仅作映射参考，不会改变设备模式。'};
+ return {cls:'warn',text:'已连接（型号未识别）· 输入模式与 XInput 仅作映射参考，不会改变设备模式。'};
 }
 function wiredProtocolNote(){
  const pid=device.connected?wiredDevicePid():null;
- if(pid===0x5284)return '当前连接 CAFE:5284 旧版单接口固件：仅提供 WebHID 配置接口，不含独立标准 HID 控制器接口；页面输入模式与 XInput 仅作映射参考，不会切换设备或接收器输出模式。';
- return '新版 CAFE:5285 有线复合固件提供独立 Generic HID 标准 HID 手柄（Windows joy.cpl 显示为 Generic HID），与 WebHID 配置接口隔离；方向帽 + 19 按钮：A1–A14 = Button 1–14，F1–F5 = Button 15–19，沿用当前配置、消抖、层、赛事锁与回中 SOCD。页面中的 Generic HID 固定表同时用于有线 Generic HID 手柄与接收器 HID 映射参考；XInput 仅作映射参考，输入模式不会切换有线协议或接收器 USB 输出模式。本页兼容旧 CAFE:5284，5284 不提供上述独立标准 HID 控制器接口。';
+ if(pid===0x5284)return '当前连接 CAFE:5284 旧版固件：仅支持 WebHID 配置接口，没有标准 HID 控制器接口；输入模式与 XInput 仅作映射参考，不会改变设备模式。';
+ return '新版 CAFE:5285 有线连接使用 Generic HID：方向帽 + Button 1–19（A1–A14 = Button 1–14，F1–F5 = Button 15–19）。接收器（默认 8K HID）使用另一套 23 按钮编号：方向 = Button 1–4，A1–A14 = Button 5–18，F1–F5 = Button 19–23。页面中的 XInput 仅作映射参考，不会切换有线协议或接收器 USB 输出模式。';
 }
 function renderConnectionUi(){
  const pid=device.connected?wiredDevicePid():null;

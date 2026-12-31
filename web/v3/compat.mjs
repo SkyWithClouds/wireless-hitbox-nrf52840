@@ -197,11 +197,13 @@ function featureIssues(draft, options) {
 
 /**
  * Project the v3 draft onto the single logical-action table stored by v1 firmware.
- * XInput and Generic HID are fixed mapping-reference tables: wired CAFE:5285
- * outputs Generic HID (hat + Button 1..19 for A1..A14/F1..F5) and the receiver
- * converts logical actions with its own fixed table. Representable rebindings
- * become the matching 23-bit logical action. Anything unrepresentable is reported
- * as a blocking issue instead of being dropped.
+ * XInput is only a mapping reference. Wired CAFE:5285 outputs Generic HID
+ * (hat switch + Button 1..19 for A1..A14/F1..F5). The default 8K HID receiver
+ * on PCB4_1 (AT32 receiver/device.c, 7d0ea8e) uses a different fixed 23-button
+ * table: directions = Button 1..4, A1..A14 = Button 5..18, F1..F5 = Button
+ * 19..23. v1 stores logical actions and each output converts with its own table.
+ * Representable rebindings become the matching 23-bit logical action. Anything
+ * unrepresentable is reported as a blocking issue instead of being dropped.
  */
 export function convertDraftToProfile(draft, options, pselResetMask = 0n) {
   const issues = featureIssues(draft, options);

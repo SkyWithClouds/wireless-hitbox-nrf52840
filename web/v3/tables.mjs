@@ -4,16 +4,17 @@ export const dirs = ['↑', '↓', '←', '→'];
 export const dirLabels = ['上', '下', '左', '右'];
 // Wired CAFE:5285 standard HID gamepad (firmware/nrf52840_rf/src/wired_usb.c):
 // logical bits 0..3 become the hat switch, bits 4..22 become buttons 1..19
-// in A1..A14, F1..F5 order. The same fixed table is used as the Generic HID
-// mapping reference for the receiver.
+// in A1..A14, F1..F5 order. The default 8K HID receiver on PCB4_1 (AT32
+// receiver/device.c, 7d0ea8e) uses a different 23-button table: directions
+// are Button 1..4, A1..A14 are Button 5..18, F1..F5 are Button 19..23.
 export const hidDirs = ['方向帽 上', '方向帽 下', '方向帽 左', '方向帽 右'];
 export const hid = [
   ...hidDirs,
   ...Array.from({ length: 19 }, (_, i) => 'Button ' + (i + 1)),
 ];
-// Before the wired Generic HID alignment, v3 stored the hid table as
-// Button 1..23 for [directions, A1..A14, F1..F5]. Keep it to migrate old
-// local storage exactly once without shifting logical actions.
+// Receiver 23-button numbering and the pre-alignment v3 hid table:
+// Button 1..23 for [directions, A1..A14, F1..F5]. Keep it only to migrate
+// old local storage once without shifting logical actions.
 export const legacyHid = actions.map((_, i) => 'Button ' + (i + 1));
 export const HID_MAPPING_VERSION = 2;
 const legacyHidToHid = Object.fromEntries(legacyHid.map((value, i) => [value, hid[i]]));
@@ -95,7 +96,7 @@ export const modes = {
   ps5: 'PS5',
   ps3: 'PS3',
   sw: 'Nintendo Switch',
-  hid: 'Generic HID（有线手柄 / 接收器 HID）',
+  hid: 'Generic HID（有线：方向帽+Button 1–19；接收器：Button 1–23）',
   km: '键盘',
 };
 const ps = [...xinput.slice(0, 4), '×', '○', '□', '△', 'L1', 'R1', 'L2', 'R2', 'L3', 'R3', 'LX+', 'LY+', 'RX+', 'RY+', 'Options', 'Share', 'PS', '触摸板', '禁用'];
