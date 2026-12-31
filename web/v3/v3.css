@@ -196,4 +196,6 @@ header .bar,.wrap,.dockIn{width:95%}.wrap{margin:10px auto}.barright,.barleft{mi
 #connectBtn{font-size:13px;min-height:33px;padding:5px 12px}
 #page .key.real-down .face{fill:#8ff2c4;stroke:#40c98e}
 #realInfo{min-height:18px;overflow-wrap:anywhere}
+.wiredNotice{margin-bottom:14px;padding:11px 14px;border:1px solid #9bd7bd;border-radius:6px;background:#eaf8f1;color:#11623f;font-size:14px;font-weight:600;line-height:1.55}
+.wiredNotice.warn{border-color:#f1cd8b;background:#fff6e5;color:#8a4d00}
 @media(max-width:800px){#connStatus{display:block;max-width:38vw;font-size:12px}}

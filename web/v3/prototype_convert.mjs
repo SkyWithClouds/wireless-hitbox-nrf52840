@@ -65,7 +65,12 @@ markup = replaceOnce(
 markup = replaceOnce(
   markup,
   `<footer class="row"><span>Hitbox nRF52840 · 本地交互原型，不连接真实设备</span><span id="store"></span></footer>`,
-  `<footer class="row"><span>Hitbox nRF52840 · 离线配置器 v3 · 通过 WebHID 连接真实设备（v1 逻辑动作与固定接收器输出表）</span><span id="store"></span></footer>`,
+  `<footer class="row"><span>Hitbox nRF52840 · 离线配置器 v3 · 通过 WebHID 连接真实设备（v1 逻辑动作与固定输出表；CAFE:5285 有线实机协议为 Generic HID，XInput 仅映射参考）</span><span id="store"></span></footer>`,
+);
+markup = replaceOnce(
+  markup,
+  `<div class="wrap"><main id="page"></main>`,
+  `<div class="wrap"><div id="wiredNotice" class="wiredNotice" role="status" hidden></div><main id="page"></main>`,
 );
 markup = replaceOnce(
   markup,
@@ -79,6 +84,8 @@ css += `
 #connectBtn{font-size:13px;min-height:33px;padding:5px 12px}
 #page .key.real-down .face{fill:#8ff2c4;stroke:#40c98e}
 #realInfo{min-height:18px;overflow-wrap:anywhere}
+.wiredNotice{margin-bottom:14px;padding:11px 14px;border:1px solid #9bd7bd;border-radius:6px;background:#eaf8f1;color:#11623f;font-size:14px;font-weight:600;line-height:1.55}
+.wiredNotice.warn{border-color:#f1cd8b;background:#fff6e5;color:#8a4d00}
 @media(max-width:800px){#connStatus{display:block;max-width:38vw;font-size:12px}}
 `;
 
@@ -100,7 +107,7 @@ const append = blocks.filter((b) => b.kind === 'append').map((b) => b.code).join
 
 js = `import { actions, gpioName, validateProfile, decodeProfile } from '../schema.mjs';
 import { completeUF2 } from '../uf2_pack.mjs';
-import { modes, defaults, outputs, previewModes, dirs, dirLabels, hid, xinput, km, keyboard } from './tables.mjs';
+import { modes, defaults, outputs, previewModes, dirs, dirLabels, hid, xinput, km, keyboard, HID_MAPPING_VERSION, migrateV3State } from './tables.mjs';
 import { v1ProfileToLayout, convertDraftToProfile, DEFAULT_HARDWARE, profileSummary } from './compat.mjs';
 import { V3Device, registerTelemetryProvider } from './transport.mjs';
 ` + js;
@@ -156,6 +163,17 @@ js = replaceOnce(
   js,
   "let connection='usb',sample='cell',mv=3850,held=new Set(),tested=new Set(),log=[],timer,task=null;",
   "let connection='offline',sample='cell',mv=3850,held=new Set(),tested=new Set(),log=[],timer,task=null;",
+);
+js = replaceOnce(
+  js,
+  "let state=initial(),noStore=false;\ntry{const x=JSON.parse(localStorage.getItem(storageKey));if(x?.library?.[x.idx]?.board&&x?.draft?.send&&x.draft?.board?.keys?.length)state=x}catch{noStore=true}",
+  `let state=initial(),noStore=false;
+try{const x=JSON.parse(localStorage.getItem(storageKey));if(x?.library?.[x.idx]?.board&&x?.draft?.send&&x.draft?.board?.keys?.length){const migrated=migrateV3State(x);state=x;if(migrated){try{localStorage.setItem(storageKey,JSON.stringify(x))}catch{noStore=true}}}}catch{noStore=true}`,
+);
+js = replaceOnce(
+  js,
+  "let mapping=hw?k.gpio||'未接':output(k).replace('Button ','B').replace('十字键 ','');",
+  "let mapping=hw?k.gpio||'未接':output(k).replace('Button ','B').replace('十字键 ','').replace('方向帽 ','');",
 );
 js = replaceOnce(
   js,

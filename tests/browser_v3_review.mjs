@@ -5,6 +5,9 @@ import { readFile, writeFile, copyFile, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
+import { actions } from '../web/schema.mjs';
+import { v1ProfileToLayout } from '../web/v3/compat.mjs';
+import { hid, legacyHid, HID_MAPPING_VERSION } from '../web/v3/tables.mjs';
 
 // Node-side bounded polling via page.evaluate keeps the shipped strict CSP intact.
 async function waitFor(page, predicate, timeout = 5000) {
@@ -55,6 +58,157 @@ export async function exerciseV3Review(browser) {
     await page.goto(standalone);
     page.setDefaultTimeout(5000);
     await page.waitForSelector('.key');
+
+    // Generic HID mode labels, direction/button numbering and click-to-export mapping.
+    const modeLabels = await page.$$eval('#mode option', (options) =>
+      Object.fromEntries(options.map((o) => [o.value, o.textContent])),
+    );
+    assert.match(modeLabels.hid, /Generic HID/);
+    assert.match(modeLabels.hid, /有线/);
+    assert.match(modeLabels.hid, /接收器/);
+    assert.match(modeLabels.x, /XInput/);
+    assert.match(modeLabels.x, /仅映射参考/);
+    await page.selectOption('#mode', 'hid');
+    const hidSettings = await page.innerText('.topSettings');
+    assert.match(hidSettings, /Generic HID/);
+    assert.match(hidSettings, /A1–A14/);
+    assert.match(hidSettings, /Button 1–14/);
+    assert.match(hidSettings, /F1–F5/);
+    assert.match(hidSettings, /Button 15–19/);
+    await page.locator('.key[data-id="U5"]').click();
+    assert.equal(await page.inputValue('#binding'), '方向帽 上');
+    assert.deepEqual(await page.$$eval('#binding option', (els) => els.map((e) => e.value)), [...hid, '禁用']);
+    await page.locator('.key[data-id="U4"]').click();
+    assert.equal(await page.inputValue('#binding'), '方向帽 下');
+    await page.locator('.key[data-id="U11"]').click();
+    assert.equal(await page.inputValue('#binding'), 'Button 1');
+    await page.locator('.key[data-id="U16"]').click();
+    assert.equal(await page.inputValue('#binding'), 'Button 12');
+    await page.locator('.key[data-id="SW3"]').click();
+    assert.equal(await page.inputValue('#binding'), 'Button 15');
+    await page.locator('.key[data-id="SW2"]').click();
+    assert.equal(await page.inputValue('#binding'), 'Button 17');
+
+    // Simulation: A1+A2 are Buttons 1+2 and must both stay pressed; opposite hat directions neutralize.
+    await page.click('[data-do="view-1"]');
+    await page.waitForSelector('#latch');
+    await page.check('#latch');
+    await page.locator('.key[data-id="U11"]').click();
+    await page.locator('.key[data-id="U10"]').click();
+    await waitFor(
+      page,
+      () =>
+        /Button 1/.test(document.querySelector('#feedback')?.textContent || '') &&
+        /Button 2/.test(document.querySelector('#feedback')?.textContent || ''),
+    );
+    const together = await page.innerText('#feedback');
+    assert.match(together, /Button 1/);
+    assert.match(together, /Button 2/);
+    assert.doesNotMatch(together, /相反方向回中/);
+    await page.click('[data-do="release"]');
+    await page.locator('.key[data-id="U5"]').click();
+    await page.locator('.key[data-id="U4"]').click();
+    await waitFor(page, () => /相反方向回中/.test(document.querySelector('#feedback')?.textContent || ''));
+    const opposite = await page.innerText('#feedback');
+    assert.match(opposite, /相反方向回中/);
+    assert.doesNotMatch(opposite, /方向帽/);
+    await page.click('[data-do="release"]');
+    await page.click('[data-do="view-0"]');
+
+    // Clicking a mapping and exporting JSON preserves the logical action numbering.
+    await page.locator('.key[data-id="U11"]').click();
+    await page.selectOption('#binding', 'Button 14');
+    await waitFor(page, () => document.querySelector('#binding')?.value === 'Button 14');
+    assert.equal(await page.locator('#modal[open]').count(), 0);
+    const [clickDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      (async () => {
+        await page.click('#menu summary');
+        await page.click('[data-do="backup"]');
+      })(),
+    ]);
+    const clickExported = JSON.parse(await readFile(await clickDownload.path(), 'utf8'));
+    assert.equal(clickExported.keys.find((k) => k.id === 'U11').action, 'A14');
+    assert.equal(clickExported.keys.find((k) => k.id === 'U10').action, 'A2');
+    assert.equal(clickExported.keys.find((k) => k.id === 'U5').action, 'UP');
+    assert.equal(clickExported.keys.find((k) => k.id === 'SW3').action, 'F1');
+
+    // Legacy local storage: keep real logical actions, migrate layouts and draft once.
+    const oldLayout = v1ProfileToLayout(base);
+    for (const key of oldLayout.board.keys) {
+      const index = actions.indexOf(key.action);
+      oldLayout.maps.hid[key.id] = index >= 0 ? legacyHid[index] : '禁用';
+    }
+    oldLayout.maps.hid.U11 = 'Button 6';
+    oldLayout.maps.hid.U10 = 'Button 5';
+    const oldLayoutB = JSON.parse(JSON.stringify(oldLayout));
+    oldLayoutB.name = '旧存档副本';
+    const oldState = {
+      library: [oldLayout, oldLayoutB],
+      idx: 0,
+      draft: JSON.parse(JSON.stringify(oldLayout)),
+      mode: 'hid',
+      lock: false,
+      speed: 5,
+      unit: 'default',
+      curve: [3300, 3500, 3650, 3750, 3850, 4000, 4200],
+      route: 'auto',
+      sleep: 15,
+      stick: 'dpad',
+      debounce: 8,
+      psSwap: false,
+      mix: false,
+      applied: null,
+      defaultsV2: true,
+    };
+    const storageKey = 'hitbox.configurator.v3.state';
+    await page.evaluate(([key, value]) => localStorage.setItem(key, value), [
+      storageKey,
+      JSON.stringify(oldState),
+    ]);
+    await page.reload();
+    await page.waitForSelector('.key');
+    await page.locator('.key[data-id="U11"]').click();
+    assert.equal(await page.inputValue('#binding'), 'Button 2');
+    await page.locator('.key[data-id="U10"]').click();
+    assert.equal(await page.inputValue('#binding'), 'Button 1');
+    await page.locator('.key[data-id="U5"]').click();
+    assert.equal(await page.inputValue('#binding'), '方向帽 上');
+    await page.locator('.key[data-id="SW3"]').click();
+    assert.equal(await page.inputValue('#binding'), 'Button 15');
+    assert.equal(
+      await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).hidMappingVersion, storageKey),
+      HID_MAPPING_VERSION,
+    );
+    // Reload again without clearing storage: migration must not run twice.
+    await page.reload();
+    await page.waitForSelector('.key');
+    await page.locator('.key[data-id="U11"]').click();
+    assert.equal(await page.inputValue('#binding'), 'Button 2');
+    // Saved library layouts are migrated as well as the draft.
+    await page.selectOption('#layout', '1');
+    await page.waitForSelector('#modal[open]');
+    await page.click('#modal [data-do=ok]');
+    await waitFor(page, () => document.querySelectorAll('.key').length === 19);
+    await page.locator('.key[data-id="U11"]').click();
+    assert.equal(await page.inputValue('#binding'), 'Button 2');
+    const [oldDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      (async () => {
+        await page.click('#menu summary');
+        await page.click('[data-do="backup"]');
+      })(),
+    ]);
+    const oldExported = JSON.parse(await readFile(await oldDownload.path(), 'utf8'));
+    assert.equal(oldExported.keys.find((k) => k.id === 'U11').action, 'A2');
+    assert.equal(oldExported.keys.find((k) => k.id === 'U10').action, 'A1');
+    assert.equal(oldExported.keys.find((k) => k.id === 'SW3').action, 'F1');
+
+    // Restore a clean page for the existing defaults/device tests below.
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await page.waitForSelector('.key');
+    page.setDefaultTimeout(5000);
 
     // Imported advanced defaults must be shown in the UI, exported and saved locally.
     await page.setInputFiles('#v3file', basePath);
@@ -111,6 +265,8 @@ export async function exerciseV3Review(browser) {
     await page.evaluate(() => {
       const journal = Object.assign(new EventTarget(), {
         productName: 'Review Journal Device A',
+        vendorId: 0xcafe,
+        productId: 0x5285,
         opened: false,
         async open() {
           this.opened = true;
@@ -132,6 +288,8 @@ export async function exerciseV3Review(browser) {
       });
       const failing = Object.assign(new EventTarget(), {
         productName: 'Review Read-Fail Device B',
+        vendorId: 0xcafe,
+        productId: 0x5284,
         opened: false,
         async open() {
           this.opened = true;
@@ -189,6 +347,21 @@ export async function exerciseV3Review(browser) {
     await waitFor(page, () =>
       document.querySelector('#connStatus')?.textContent.includes('已连接'),
     );
+    await waitFor(
+      page,
+      () =>
+        !document.querySelector('#wiredNotice')?.hidden &&
+        /Generic HID/.test(document.querySelector('#wiredNotice')?.textContent || ''),
+    );
+    const wiredNotice = await page.innerText('#wiredNotice');
+    assert.match(wiredNotice, /5285/);
+    assert.match(wiredNotice, /实际有线协议/);
+    assert.match(wiredNotice, /Generic HID/);
+    assert.match(wiredNotice, /Button 1–14/);
+    assert.match(wiredNotice, /Button 15–19/);
+    assert.match(wiredNotice, /XInput 仅作映射参考/);
+    assert.doesNotMatch(wiredNotice, /游戏模式/);
+    assert.match(await page.innerText('#connStatus'), /实际有线协议 Generic HID/);
     await page.click('#apply');
     await page.waitForSelector('#modal[open]');
     await page.click('#modal [data-do=commit]');
@@ -256,6 +429,17 @@ export async function exerciseV3Review(browser) {
     await waitFor(page, () =>
       document.querySelector('#connStatus')?.textContent.includes('已连接'),
     );
+    await waitFor(
+      page,
+      () =>
+        !document.querySelector('#wiredNotice')?.hidden &&
+        /5284/.test(document.querySelector('#wiredNotice')?.textContent || ''),
+    );
+    const legacyNotice = await page.innerText('#wiredNotice');
+    assert.match(legacyNotice, /5284/);
+    assert.doesNotMatch(legacyNotice, /Generic HID/);
+    assert.doesNotMatch(legacyNotice, /游戏/);
+    assert.doesNotMatch(await page.innerText('#connStatus'), /Generic HID/);
     await waitFor(page, () =>
       document.querySelector('#toast')?.textContent.includes('读取配置失败'),
     );
@@ -269,9 +453,9 @@ export async function exerciseV3Review(browser) {
     await waitFor(page, () =>
       document.querySelector('#connStatus')?.textContent.includes('未连接'),
     );
-    assert.deepEqual(requests, [standalone]);
+    assert.ok(requests.length >= 1 && requests.every((url) => url === standalone));
     assert.deepEqual(errors, []);
-    console.log('v3 review Chromium: defaults round-trip, layout switch, hardware diff and failed-reconnect invalidation passed');
+    console.log('v3 review Chromium: Generic HID mapping/migration, defaults round-trip, layout switch, hardware diff and failed-reconnect invalidation passed');
   } finally {
     device.stdin.end();
     device.kill();

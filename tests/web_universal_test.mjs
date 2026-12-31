@@ -3,8 +3,19 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
-import { validateProfile, encodeHardware, layoutMetadata } from '../web/schema.mjs';
+import { actions, validateProfile, encodeHardware, layoutMetadata } from '../web/schema.mjs';
 import { makePage, completeUF2, inspectUF2, crc32 } from '../web/uf2_pack.mjs';
+import {
+  defaults,
+  hid,
+  hidDirs,
+  legacyHid,
+  outputs,
+  HID_MAPPING_VERSION,
+  migrateLegacyHidMap,
+  migrateV3State,
+} from '../web/v3/tables.mjs';
+import { v1ProfileToLayout, convertDraftToProfile } from '../web/v3/compat.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const profiles = [];
@@ -86,6 +97,80 @@ test('duplicate GPIO and illegal AIN assignments are rejected with field paths',
   const q = structuredClone(profiles[1]);
   q.hardware.selector.mode_ain_pin = 'P0.06';
   assert.ok(validateProfile(q).some((e) => e.path === 'hardware.selector.mode_ain_pin'));
+});
+
+test('v3 Generic HID table matches wired_usb.c hat switch and Button 1..19 numbering', () => {
+  assert.deepEqual(hidDirs, ['方向帽 上', '方向帽 下', '方向帽 左', '方向帽 右']);
+  assert.equal(hid.length, 23);
+  for (let i = 0; i < 4; i++) assert.equal(defaults.hid[actions.indexOf(['UP', 'DOWN', 'LEFT', 'RIGHT'][i])], hidDirs[i]);
+  for (let i = 1; i <= 14; i++) assert.equal(defaults.hid[actions.indexOf('A' + i)], 'Button ' + i);
+  for (let i = 1; i <= 5; i++) assert.equal(defaults.hid[actions.indexOf('F' + i)], 'Button ' + (14 + i));
+  assert.deepEqual(outputs.hid, [...hid, '禁用']);
+  assert.equal(legacyHid[0], 'Button 1');
+  assert.equal(legacyHid[actions.indexOf('A1')], 'Button 5');
+  assert.equal(legacyHid[actions.indexOf('F5')], 'Button 23');
+});
+
+test('v3 Generic HID rebinding exports the matching logical action', () => {
+  const layout = v1ProfileToLayout(profiles[0]);
+  layout.maps.hid.U11 = 'Button 14';
+  const conv = convertDraftToProfile(
+    layout,
+    { mode: 'hid', lock: false, mix: false, stick: 'dpad', psSwap: false, debounce: 5, sleep: 5 },
+    0n,
+  );
+  assert.equal(conv.canWrite, true, conv.issues.join('\n'));
+  assert.equal(conv.profile.keys.find((k) => k.id === 'U11').action, 'A14');
+  assert.equal(conv.profile.keys.find((k) => k.id === 'U10').action, 'A2');
+  assert.equal(conv.profile.keys.find((k) => k.id === 'U5').action, 'UP');
+  assert.equal(conv.profile.keys.find((k) => k.id === 'SW3').action, 'F1');
+});
+
+test('legacy v3 local data migrates Generic HID bindings once without shifting logical actions', () => {
+  const map = Object.fromEntries(actions.map((_, i) => ['K' + i, legacyHid[i]]));
+  migrateLegacyHidMap(map);
+  actions.forEach((_, i) => assert.equal(map['K' + i], defaults.hid[i]));
+
+  const oldLayout = v1ProfileToLayout(profiles[0]);
+  for (const key of oldLayout.board.keys) {
+    const index = actions.indexOf(key.action);
+    oldLayout.maps.hid[key.id] = index >= 0 ? legacyHid[index] : '禁用';
+  }
+  // Old stored outputs for A2/A1 on the A1/A2 physical keys: migration must keep
+  // the same logical actions (U11 -> A2, U10 -> A1) instead of shifting them.
+  oldLayout.maps.hid.U11 = 'Button 6';
+  oldLayout.maps.hid.U10 = 'Button 5';
+  const state = {
+    library: [oldLayout],
+    idx: 0,
+    draft: JSON.parse(JSON.stringify(oldLayout)),
+    applied: { layout: JSON.parse(JSON.stringify(oldLayout)), profile: {} },
+    mode: 'hid',
+    defaultsV2: true,
+  };
+  assert.equal(migrateV3State(state), true);
+  assert.equal(state.hidMappingVersion, HID_MAPPING_VERSION);
+  assert.equal(state.applied.layout.maps.hid.U11, 'Button 2');
+  assert.equal(state.draft.maps.hid.U5, '方向帽 上');
+  assert.equal(state.draft.maps.hid.U11, 'Button 2');
+  assert.equal(state.draft.maps.hid.U10, 'Button 1');
+  assert.equal(state.draft.maps.hid.U16, 'Button 12');
+  assert.equal(state.draft.maps.hid.SW3, 'Button 15');
+  assert.equal(state.library[0].maps.hid.U11, 'Button 2');
+  const conv = convertDraftToProfile(
+    state.draft,
+    { mode: 'hid', lock: false, mix: false, stick: 'dpad', psSwap: false, debounce: 5, sleep: 5 },
+    0n,
+  );
+  assert.equal(conv.canWrite, true, conv.issues.join('\n'));
+  assert.equal(conv.profile.keys.find((k) => k.id === 'U11').action, 'A2');
+  assert.equal(conv.profile.keys.find((k) => k.id === 'U10').action, 'A1');
+  assert.equal(conv.profile.keys.find((k) => k.id === 'U5').action, 'UP');
+  assert.equal(conv.profile.keys.find((k) => k.id === 'SW3').action, 'F1');
+  const before = JSON.stringify(state.draft.maps.hid);
+  assert.equal(migrateV3State(state), false);
+  assert.equal(JSON.stringify(state.draft.maps.hid), before);
+  assert.equal(state.draft.maps.hid.U11, 'Button 2');
 });
 
 import { decodeProfile } from '../web/schema.mjs';

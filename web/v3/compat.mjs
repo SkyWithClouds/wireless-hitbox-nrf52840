@@ -178,7 +178,7 @@ function featureIssues(draft, options) {
     const why = previewModes.includes(mode)
       ? '仅预览，v1 本体不支持该输入模式'
       : 'v1 本体不支持该输入模式';
-    add(`${modeLabel(mode)} ${why}；写入的是逻辑动作，不能更改接收器 USB 输出模式`);
+    add(`${modeLabel(mode)} ${why}；写入的是逻辑动作，不能更改接收器 USB 输出模式，也不会切换有线协议（CAFE:5285 实机固定为 Generic HID），XInput 仅作映射参考`);
   }
   if (options.mix) add('键鼠混合输入仅预览，v1 本体无法保存');
   if (options.stick && options.stick !== 'dpad')
@@ -197,7 +197,9 @@ function featureIssues(draft, options) {
 
 /**
  * Project the v3 draft onto the single logical-action table stored by v1 firmware.
- * XInput and Generic HID are fixed receiver output tables; representable rebindings
+ * XInput and Generic HID are fixed mapping-reference tables: wired CAFE:5285
+ * outputs Generic HID (hat + Button 1..19 for A1..A14/F1..F5) and the receiver
+ * converts logical actions with its own fixed table. Representable rebindings
  * become the matching 23-bit logical action. Anything unrepresentable is reported
  * as a blocking issue instead of being dropped.
  */

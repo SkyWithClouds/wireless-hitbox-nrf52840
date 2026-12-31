@@ -2,6 +2,13 @@
 // directly; the converter splices these definitions into the generated ui.mjs
 // so the approved prototype markup, CSS and interaction code stay authoritative.
 
+// @replace initial
+function initial(){
+ const library=Object.keys(stockBoards).map(makeLayout);
+ return {library,idx:0,draft:copy(library[0]),mode:'x',lock:false,speed:5,unit:'default',curve:[3300,3500,3650,3750,3850,4000,4200],route:'auto',sleep:5,stick:'dpad',debounce:5,psSwap:false,mix:false,
+  applied:null,hidMappingVersion:HID_MAPPING_VERSION};
+}
+
 // @replace makeLayout
 function makeLayout(kind){
  if(kind==='twenty'||kind==='micro'){
@@ -23,6 +30,47 @@ function makeLayout(kind){
  return {name:s.name||draft?.name||'自定义布局',kind:'custom',board:{keys,shell:{x:0,y:0,w:s.w,h:s.h,r:s.r},seq:0},send:{x:{},hid:{}},boot:{},maps:defaultMaps(keys),
   hardware:copy(s.hardware||DEFAULT_HARDWARE),meta:copy(s.meta||{name:s.name||'自定义布局',version:'1.0',mcu:'nrf52840_supermini'}),
   profileLayout:copy(s.profileLayout||{units:'mm',origin:'top-left',board:{width:s.w,height:s.h,corner_radius:s.r},cutouts:s.cuts||[]}),stock:copy(s)};
+}
+
+// @replace modeSettings
+function modeSettings(){
+ const m=state.mode,ps=m==='ps4'||m==='ps5',keyboard=m==='km';
+ const mode=field('输入模式 · 全布局共用',select('mode',Object.entries(modes).map(([v,l])=>[v,l+(previewModes.includes(v)?' · 仅预览':'')]),m,'输入模式'));
+ const toggle=(id,text,checked)=>`<label class="switch"><input id="${id}" type="checkbox" ${checked?'checked':''}>${text}</label>`;
+ const direction=field('方向键模式',select('stick',[['dpad','十字键'],['left','左摇杆'],['right','右摇杆']],state.stick,'方向键模式'));
+ const pointer=field('鼠标移动速度',select('speed',Array.from({length:10},(_,i)=>[i+1,(i+1)+' / 10']),state.speed,'鼠标移动速度'));
+ const keyboardKeys=field('方向键快速映射',`<div class="flex">${btn('wasd','WASD')+btn('arrows','方向键')}</div>`);
+ const mixed=toggle('mix','允许单键改为键盘输入',state.mix);
+ const options=keyboard?keyboardKeys+pointer:m==='hid'?field('固定输出表（有线 / 接收器）','<input value="方向帽 + Button 1–19（A1–A14=Button 1–14，F1–F5=Button 15–19）" readonly>')+mixed:
+  direction+(ps?toggle('psSwap',m==='ps4'?'交换触摸板和 Share':'交换触摸板和 Create',state.psSwap):m==='x'?mixed:'');
+ const choose=field('布局配置',select('layout',[...library.map((l,i)=>[i,names(l)]),['new','＋ 新加布局…']],idx,'布局配置'));
+ const modeNote=m==='hid'
+  ? 'Generic HID 固定表：方向 → 方向帽，A1–A14 → Button 1–14，F1–F5 → Button 15–19；有线 CAFE:5285 标准手柄和接收器 HID 映射均按此表。该模式只是逻辑映射参考，不能切换有线协议或接收器 USB 输出模式。'
+  : m==='x'
+   ? 'XInput 仅作映射参考：v1 只写逻辑动作，不能切换有线协议（CAFE:5285 实机固定为 Generic HID）或接收器 USB 输出模式。'
+   : '输入模式仅作逻辑映射或预览，不会切换有线协议或接收器 USB 输出模式。';
+ return `<section class="panel topSettings">
+ <div class="setup">${mode}${choose}${options}</div>
+ ${isPreview()?'<div class="preview">正在预览 '+modes[m]+' 键位（仅预览），仅保存在本地，不能写入 v1 设备或生成 UF2。</div>':''}
+ <div class="hint">${note(modeNote,'info')}</div></section>`;
+}
+
+// @replace resolved
+function resolved(){
+ const keys=board.keys.filter(k=>held.has(k.id));
+ const values=new Set();
+ for(const k of keys){
+  const v=output(k);
+  if(v==='禁用'||v==='锁定')continue;
+  values.add(modeOf(k)==='km'?bindingName('km',v):(axes[v]||pretty(v)));
+ }
+ const pairs=[['键盘 ↑','键盘 ↓'],['键盘 ←','键盘 →'],['键盘 W','键盘 S'],['键盘 A','键盘 D'],['鼠标上移','鼠标下移'],['鼠标左移','鼠标右移']];
+ for(const axis of ['十字键','左摇杆','右摇杆','方向帽'])pairs.push([axis+' 上',axis+' 下'],[axis+' 左',axis+' 右']);
+ let neutral=false;
+ for(const [a,b] of pairs){
+  if(values.has(a)&&values.has(b)){values.delete(a);values.delete(b);neutral=true}
+ }
+ return {raw:keys.map(labelOf),pins:keys.map(k=>k.gpio||'未接'),out:[...values],neutral};
 }
 
 // @replace edit
@@ -217,7 +265,7 @@ function apply(){
  const actionRows=conv.actionMap.map(e=>`<tr><td>${html(labelOf(byId(board.keys,e.id)||{}))} · ${html(e.id)}</td><td>${html(e.output)}</td><td>${html(e.action||'—')}${e.action&&e.action!==e.previous?' <small>原 '+html(e.previous)+'</small>':''}</td></tr>`).join('');
  const desc=`<p>目标　设备 · ${html(deviceDisplayName())} · 固件 ${html(firmwareVersion())} · 代数 ${generationOf()}</p>
  <h3>布局「${html(draft.name)}」 · ${modes[state.mode]} · v1 逻辑动作</h3>
- ${note('v1 本体只保存物理键到逻辑动作的映射，接收器按固定输出表转换为 USB 输出；本次不会更改接收器 USB 输出模式。其它模式绑定不会写入设备，应用后将由逻辑动作重新推导预览。','warn')}
+ ${note('v1 本体只保存物理键到逻辑动作的映射；有线 CAFE:5285 实机固定以 Generic HID 输出（方向帽 + Button 1–19：A1–A14 = Button 1–14，F1–F5 = Button 15–19），接收器按自身固定表转换。XInput 仅作映射参考，本次不会更改接收器 USB 输出模式，也不会切换有线协议。其它模式绑定不会写入设备，应用后将由逻辑动作重新推导预览。','warn')}
  <details open><summary>逻辑动作转换（${conv.actionMap.length} 键） ▾</summary><div class="diff"><table><thead><tr><th>实体键</th><th>目标输出</th><th>写入逻辑动作</th></tr></thead><tbody>${actionRows}</tbody></table></div></details>
  ${table(diffs)||note('与设备当前已确认配置一致。','good')}
  ${saveAs}${changed&&!same(localDiff,diffs)?'<details><summary>同时保存的本地改动 ▾</summary>'+table(localDiff)+'</details>':''}
@@ -392,7 +440,7 @@ function energy(){
  <div class="grid hint">${field('接入 USB 时',select('route',[['auto','有数据优先有线，只有供电继续无线'],['charge','只充电，继续使用无线'],['manage','进入维护，暂停游戏']],state.route,'连接偏好'))}
  ${field('无操作时进入深睡眠',select('sleep',sleepOptions(),state.sleep,'休眠时间'))}</div>
  <div class="hint">${note('连接偏好仅作为本地预览保存，v1 本体不保存；休眠时间会写入配置页 deep_sleep_min。')}</div>
- <div class="hint">${note('USB 有线模式同时提供独立标准 HID 游戏手柄（Windows joy.cpl 的 Generic HID），与 WebHID 配置接口隔离；方向帽 + 19 按钮覆盖 A1–A14/F1–F5，沿用当前配置、消抖、层、赛事锁与回中 SOCD。新版复合设备使用 CAFE:5285，本页仍兼容旧 CAFE:5284。')}</div></div>
+ <div class="hint">${note(wiredProtocolNote(),'info')}</div></div>
  <div class="grid"><div class="panel block columns"><div class="spread"><h2>本体电池</h2><span class="chip">${device.connected?'设备遥测':'未连接'}</span></div><div id="reading"></div>
  <div id="telemetryNote"></div>
  </div><div class="panel block columns"><h2>估算设置</h2>
@@ -515,9 +563,30 @@ function setApplied(profile,generation,source){
  applied={layout,options:{...settingsOf(),mode:state.mode,debounce:profile.hardware.defaults.debounce_ms,sleep:profile.hardware.defaults.deep_sleep_min,lock:false,mix:false,stick:'dpad',psSwap:false},profile:copy(profile),generation:Number(generation)||0,source:source||'read',readAt:Date.now()};
  sync();
 }
+function wiredDevicePid(){const d=device.hid.device;if(!d)return null;const pid=Number(d.productId);return Number.isFinite(pid)?pid:null;}
+function wiredProtocolNotice(){
+ if(!device.connected)return null;
+ const pid=wiredDevicePid();
+ if(pid===0x5285)return {cls:'good',text:'已连接 CAFE:5285 · 实际有线协议：Generic HID（标准 USB HID 手柄，Windows joy.cpl 显示为 Generic HID）· 方向帽 + Button 1–19：A1–A14 = Button 1–14，F1–F5 = Button 15–19。XInput 仅作映射参考，页面不会切换有线协议或接收器 USB 输出模式。'};
+ if(pid===0x5284)return {cls:'warn',text:'已连接 CAFE:5284（旧版单接口固件）· 仅提供 WebHID 配置接口，不含独立标准 HID 控制器接口；页面不会宣称它具备标准 HID 控制器模式。输入模式与 XInput 仅作映射参考，不会切换设备或接收器输出模式。'};
+ return {cls:'warn',text:'已连接设备（PID 未识别）· 无法确认有线协议；输入模式与 XInput 仅作映射参考，不会切换设备或接收器输出模式。'};
+}
+function wiredProtocolNote(){
+ const pid=device.connected?wiredDevicePid():null;
+ if(pid===0x5284)return '当前连接 CAFE:5284 旧版单接口固件：仅提供 WebHID 配置接口，不含独立标准 HID 控制器接口；页面输入模式与 XInput 仅作映射参考，不会切换设备或接收器输出模式。';
+ return '新版 CAFE:5285 有线复合固件提供独立 Generic HID 标准 HID 手柄（Windows joy.cpl 显示为 Generic HID），与 WebHID 配置接口隔离；方向帽 + 19 按钮：A1–A14 = Button 1–14，F1–F5 = Button 15–19，沿用当前配置、消抖、层、赛事锁与回中 SOCD。页面中的 Generic HID 固定表同时用于有线 Generic HID 手柄与接收器 HID 映射参考；XInput 仅作映射参考，输入模式不会切换有线协议或接收器 USB 输出模式。本页兼容旧 CAFE:5284，5284 不提供上述独立标准 HID 控制器接口。';
+}
 function renderConnectionUi(){
- const el=$('#connStatus');if(el)el.textContent=device.connected?`已连接 · ${deviceDisplayName()} · 固件 ${firmwareVersion()}`:(applied?`未连接 · 上次设备确认 ${formatTime(applied.readAt)}`:'设备未连接');
+ const pid=device.connected?wiredDevicePid():null;
+ const protocol=pid===0x5285?' · 实际有线协议 Generic HID':'';
+ const el=$('#connStatus');if(el)el.textContent=device.connected?`已连接 · ${deviceDisplayName()} · 固件 ${firmwareVersion()}${protocol}`:(applied?`未连接 · 上次设备确认 ${formatTime(applied.readAt)}`:'设备未连接');
  const b=$('#connectBtn');if(b){b.textContent=device.connected?'断开连接':'连接设备';b.disabled=deviceBusy;}
+ const notice=$('#wiredNotice');
+ if(notice){
+  const info=wiredProtocolNotice();
+  if(info){notice.hidden=false;notice.className='wiredNotice '+info.cls;notice.textContent=info.text;}
+  else{notice.hidden=true;notice.className='wiredNotice';notice.textContent='';}
+ }
 }
 function setModalBusy(on){$$('#modal button').forEach(b=>{b.disabled=on});}
 function showIssuesDialog(title,issues){
