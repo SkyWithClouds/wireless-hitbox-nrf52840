@@ -30,6 +30,19 @@ enum { WIRED_HID_REPORT_INPUT=1, WIRED_HID_REPORT_OUTPUT=2, WIRED_HID_REPORT_FEA
 // state machine. The standard gamepad interface has no command/reboot path.
 bool wired_hid_accepts_vendor_request(uint8_t instance, uint8_t report_id,
                                       uint8_t report_type, uint16_t bufsize);
+// TinyUSB completion/failure callbacks carry an interface instance and report
+// type; only gamepad instance 1 input transfers may touch the gamepad queue.
+bool wired_hid_is_gamepad_input_event(uint8_t instance, uint8_t report_type);
+
+// Transient per-USB-session state (vendor response/reboot request and GPIO
+// probe). Reset on disconnect, suspend, resume and re-enumeration so stale
+// responses or reboot requests from an old session cannot leak across mounts.
+typedef struct {
+    bool response_pending;
+    bool reboot_pending;
+    bool probing;
+} wired_usb_session_t;
+void wired_usb_session_reset(wired_usb_session_t *session);
 
 // Convert the logical 23-action hitbox mask (bit order identical to the web
 // fixed table: Up,Down,Left,Right,A1..A14,F1..F5) into the standard gamepad
@@ -37,19 +50,24 @@ bool wired_hid_accepts_vendor_request(uint8_t instance, uint8_t report_id,
 void wired_gamepad_report(uint32_t logical_buttons, bool locked,
                           uint8_t out[WIRED_GAMEPAD_REPORT_LEN]);
 
-// Non-blocking gamepad report queue state. A failed/NAK send never clears
-// pending, so a release edge cannot be lost while the endpoint is busy.
+// Non-blocking gamepad report queue state. submitted() starts an in-flight
+// TinyUSB transfer; only completed() acknowledges it to the host. A failed
+// transfer clears the in-flight flag but keeps pending+desired so a release
+// edge is retried; callbacks after reset are ignored as stale.
 typedef struct {
     uint8_t last[WIRED_GAMEPAD_REPORT_LEN];
+    uint8_t inflight[WIRED_GAMEPAD_REPORT_LEN];
     uint8_t desired[WIRED_GAMEPAD_REPORT_LEN];
     bool have_last;
+    bool inflight;
     bool pending;
 } wired_gamepad_tx_t;
 void wired_gamepad_tx_reset(wired_gamepad_tx_t *tx);
 void wired_gamepad_tx_update(wired_gamepad_tx_t *tx,
                              const uint8_t report[WIRED_GAMEPAD_REPORT_LEN]);
-void wired_gamepad_tx_sent(wired_gamepad_tx_t *tx,
-                           const uint8_t report[WIRED_GAMEPAD_REPORT_LEN]);
+void wired_gamepad_tx_submitted(wired_gamepad_tx_t *tx);
+void wired_gamepad_tx_completed(wired_gamepad_tx_t *tx);
+void wired_gamepad_tx_failed(wired_gamepad_tx_t *tx);
 bool wired_gamepad_tx_pending(const wired_gamepad_tx_t *tx);
 
 // Non-blocking USBD start sequence: init -> wait for all power/clock events ->

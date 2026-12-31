@@ -306,36 +306,115 @@ static void test_hid_command_isolation(void)
 static void test_gamepad_tx_release_not_lost(void)
 {
     uint8_t neutral[WIRED_GAMEPAD_REPORT_LEN], press[WIRED_GAMEPAD_REPORT_LEN];
-    uint8_t press2[WIRED_GAMEPAD_REPORT_LEN];
+    uint8_t press2[WIRED_GAMEPAD_REPORT_LEN], zero[WIRED_GAMEPAD_REPORT_LEN] = {0};
     wired_gamepad_report(0, false, neutral);
     wired_gamepad_report(1u << 4, false, press);
     wired_gamepad_report(1u << 5, false, press2);
 
     wired_gamepad_tx_t tx;
     wired_gamepad_tx_reset(&tx);
-    assert(tx.pending && memcmp(tx.desired, neutral, sizeof(neutral)) == 0);
+    assert(tx.pending && !tx.inflight && !tx.have_last);
+    assert(memcmp(tx.desired, neutral, sizeof(neutral)) == 0);
+    assert(memcmp(tx.last, zero, sizeof(zero)) == 0);
+
     wired_gamepad_tx_update(&tx, press);
     assert(tx.pending);
-    // Failed/NAK send leaves pending set; a change while busy keeps latest.
-    assert(tx.pending);
+    // tud_hid_n_report() queued the transfer: not yet delivered, so last stays
+    // unchanged until TinyUSB reports completion.
+    wired_gamepad_tx_submitted(&tx);
+    assert(!tx.pending && tx.inflight && !tx.have_last);
+    assert(memcmp(tx.last, zero, sizeof(zero)) == 0);
+    wired_gamepad_tx_completed(&tx);
+    assert(!tx.inflight && tx.have_last && !tx.pending);
+    assert(memcmp(tx.last, press, sizeof(press)) == 0);
+
+    // Change while an older report is in flight keeps latest desired; the
+    // completion acknowledges the in-flight report and schedules the release.
     wired_gamepad_tx_update(&tx, press2);
-    assert(tx.pending);
-    wired_gamepad_tx_sent(&tx, press2);
-    assert(!tx.pending);
+    wired_gamepad_tx_submitted(&tx);
+    assert(!tx.pending && tx.inflight);
+    wired_gamepad_tx_update(&tx, neutral);
+    assert(tx.pending); // desired differs from host-acknowledged last
+    wired_gamepad_tx_completed(&tx);
     assert(memcmp(tx.last, press2, sizeof(press2)) == 0);
-    // Release edge while endpoint busy must remain pending and be retried.
-    wired_gamepad_tx_update(&tx, neutral);
+    assert(tx.pending && !tx.inflight);
+    wired_gamepad_tx_submitted(&tx);
+    assert(!tx.pending && tx.inflight);
+
+    // TinyUSB reports the transfer failed: the release must stay pending and
+    // be retried instead of being dropped as if n_report() == true was ACKed.
+    wired_gamepad_tx_failed(&tx);
+    assert(!tx.inflight && tx.pending);
+    assert(memcmp(tx.last, press2, sizeof(press2)) == 0);
+    assert(memcmp(tx.desired, neutral, sizeof(neutral)) == 0);
+    wired_gamepad_tx_submitted(&tx);
+    assert(!tx.pending && tx.inflight);
+    wired_gamepad_tx_completed(&tx);
+    assert(!tx.inflight && !tx.pending);
+    assert(memcmp(tx.last, neutral, sizeof(neutral)) == 0);
+
+    // Press -> release while press transfer is in flight, then failure:
+    // retry the neutral release (never resurrect the stale press).
+    wired_gamepad_tx_update(&tx, press);
     assert(tx.pending);
+    wired_gamepad_tx_submitted(&tx);
+    assert(!tx.pending && tx.inflight);
     wired_gamepad_tx_update(&tx, neutral);
-    assert(tx.pending);
-    wired_gamepad_tx_sent(&tx, neutral);
-    assert(!tx.pending);
-    // A press never successfully handed to USB followed by release returns to
-    // last-sent neutral without a redundant frame.
+    // Desired equals the last acknowledged neutral, and the press is still
+    // in flight; failure below must force the release retry.
+    assert(!tx.pending && tx.inflight);
+    wired_gamepad_tx_failed(&tx);
+    assert(!tx.inflight && tx.pending);
+    assert(memcmp(tx.desired, neutral, sizeof(neutral)) == 0);
+    wired_gamepad_tx_submitted(&tx);
+    assert(!tx.pending && tx.inflight);
+    wired_gamepad_tx_completed(&tx);
+    assert(!tx.inflight && !tx.pending);
+    assert(memcmp(tx.last, neutral, sizeof(neutral)) == 0);
+
+    // A press never submitted followed by release returns to last-acked
+    // neutral without a redundant frame.
     wired_gamepad_tx_update(&tx, press);
     assert(tx.pending);
     wired_gamepad_tx_update(&tx, neutral);
     assert(!tx.pending);
+
+    // Disconnect/re-enumeration reset drops the old in-flight transfer and
+    // host acknowledgement; late complete/failed callbacks are ignored and
+    // the fresh session starts by forcing a neutral report.
+    wired_gamepad_tx_update(&tx, press);
+    wired_gamepad_tx_submitted(&tx);
+    assert(tx.inflight);
+    wired_gamepad_tx_reset(&tx);
+    assert(tx.pending && !tx.inflight && !tx.have_last);
+    assert(memcmp(tx.desired, neutral, sizeof(neutral)) == 0);
+    assert(memcmp(tx.last, zero, sizeof(zero)) == 0);
+    wired_gamepad_tx_completed(&tx);
+    wired_gamepad_tx_failed(&tx);
+    assert(tx.pending && !tx.inflight && !tx.have_last);
+    assert(memcmp(tx.last, zero, sizeof(zero)) == 0);
+    wired_gamepad_tx_submitted(&tx);
+    assert(!tx.pending && tx.inflight);
+    wired_gamepad_tx_completed(&tx);
+    assert(!tx.inflight && !tx.pending);
+    assert(memcmp(tx.last, neutral, sizeof(neutral)) == 0);
+}
+
+static void test_hid_event_isolation_and_session_reset(void)
+{
+    assert(wired_hid_is_gamepad_input_event(WIRED_ITF_GAMEPAD, WIRED_HID_REPORT_INPUT));
+    assert(!wired_hid_is_gamepad_input_event(WIRED_ITF_VENDOR, WIRED_HID_REPORT_INPUT));
+    assert(!wired_hid_is_gamepad_input_event(WIRED_ITF_GAMEPAD, WIRED_HID_REPORT_OUTPUT));
+    assert(!wired_hid_is_gamepad_input_event(WIRED_ITF_GAMEPAD, WIRED_HID_REPORT_FEATURE));
+    assert(!wired_hid_is_gamepad_input_event(2, WIRED_HID_REPORT_INPUT));
+
+    wired_usb_session_t session = {
+        .response_pending = true,
+        .reboot_pending = true,
+        .probing = true,
+    };
+    wired_usb_session_reset(&session);
+    assert(!session.response_pending && !session.reboot_pending && !session.probing);
 }
 
 static void test_usb_boot_state_machine(void)
@@ -412,6 +491,7 @@ int main(void)
     test_layer_layer_lock_semantics_feed_gamepad();
     test_hid_command_isolation();
     test_gamepad_tx_release_not_lost();
+    test_hid_event_isolation_and_session_reset();
     test_usb_boot_state_machine();
     test_telemetry_gating_and_finalize();
     puts("wired_usb: ok");

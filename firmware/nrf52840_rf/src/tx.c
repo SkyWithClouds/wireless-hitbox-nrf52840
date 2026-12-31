@@ -288,10 +288,16 @@ static void run(void)
 #ifdef TX_UNIVERSAL
     universal_usb_init();
     board_safe_isolate();
+    // VBUS already present: service USB before loading configuration or
+    // waiting for LFCLK. USB enumeration cannot depend on a valid profile or
+    // on a wireless clock source that may be unavailable on this board.
+    if(universal_usb_present())configure_usb();
     if(!universal_cfg_load()){
         NRF_CLOCK->LFCLKSRC=CLOCK_LFCLKSRC_SRC_RC;
         NRF_CLOCK->TASKS_LFCLKSTART=1;
-        while(!(NRF_CLOCK->LFCLKSTAT&CLOCK_LFCLKSTAT_STATE_Msk)){}
+        // Keep USB reachable if VBUS arrives while LFCLK is still starting.
+        while(!(NRF_CLOCK->LFCLKSTAT&CLOCK_LFCLKSTAT_STATE_Msk) &&
+              !universal_usb_present()){}
         __enable_irq();
         while(!universal_usb_present())__WFE();
     }

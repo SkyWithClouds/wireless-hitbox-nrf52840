@@ -91,6 +91,16 @@ bool wired_hid_accepts_vendor_request(uint8_t instance, uint8_t report_id,
            report_type==WIRED_HID_REPORT_OUTPUT && bufsize>=2;
 }
 
+bool wired_hid_is_gamepad_input_event(uint8_t instance, uint8_t report_type)
+{
+    return instance==WIRED_ITF_GAMEPAD && report_type==WIRED_HID_REPORT_INPUT;
+}
+
+void wired_usb_session_reset(wired_usb_session_t *session)
+{
+    memset(session,0,sizeof(*session));
+}
+
 void wired_gamepad_report(uint32_t logical_buttons, bool locked,
                           uint8_t out[WIRED_GAMEPAD_REPORT_LEN])
 {
@@ -135,12 +145,30 @@ void wired_gamepad_tx_update(wired_gamepad_tx_t *tx,
         memcmp(tx->desired,tx->last,WIRED_GAMEPAD_REPORT_LEN)!=0;
 }
 
-void wired_gamepad_tx_sent(wired_gamepad_tx_t *tx,
-                           const uint8_t report[WIRED_GAMEPAD_REPORT_LEN])
+void wired_gamepad_tx_submitted(wired_gamepad_tx_t *tx)
 {
-    memcpy(tx->last,report,WIRED_GAMEPAD_REPORT_LEN);
+    // tud_hid_n_report() only queues the transfer; wait for TinyUSB's
+    // complete callback before treating it as delivered to the host.
+    memcpy(tx->inflight,tx->desired,WIRED_GAMEPAD_REPORT_LEN);
+    tx->inflight=true;
+    tx->pending=false;
+}
+
+void wired_gamepad_tx_completed(wired_gamepad_tx_t *tx)
+{
+    if(!tx->inflight)return;
+    memcpy(tx->last,tx->inflight,WIRED_GAMEPAD_REPORT_LEN);
     tx->have_last=true;
+    tx->inflight=false;
     tx->pending=memcmp(tx->desired,tx->last,WIRED_GAMEPAD_REPORT_LEN)!=0;
+}
+
+void wired_gamepad_tx_failed(wired_gamepad_tx_t *tx)
+{
+    if(!tx->inflight)return;
+    tx->inflight=false;
+    // Keep desired/last untouched and force a retry, including release edges.
+    tx->pending=true;
 }
 
 bool wired_gamepad_tx_pending(const wired_gamepad_tx_t *tx)

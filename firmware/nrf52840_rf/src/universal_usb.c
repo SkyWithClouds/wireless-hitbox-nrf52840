@@ -12,10 +12,10 @@
 static monitor_t live;
 static const char *strings[] = {"\x09\x04","Hitbox","Universal Hitbox TX","","Configuration"};
 extern void tusb_hal_nrf_power_event(uint32_t event);
-static bool response_pending, usb_started, usb_ready, reboot_pending;
+static bool usb_started, usb_ready;
 volatile bool universal_usb_requested;
 static uint32_t reboot_deadline, probe_start;
-static bool probing;
+static wired_usb_session_t session;
 static wired_usb_boot_t boot;
 static wired_gamepad_tx_t gamepad_tx;
 static uint8_t gamepad_current[WIRED_GAMEPAD_REPORT_LEN];
@@ -57,7 +57,7 @@ bool universal_usb_present(void)
 bool universal_usb_active(void)
 { return usb_ready && tud_mounted() && !tud_suspended(); }
 
-bool universal_usb_probing(void){ return probing; }
+bool universal_usb_probing(void){ return session.probing; }
 
 void universal_usb_init(void)
 {
@@ -74,7 +74,7 @@ void universal_usb_init(void)
     NVIC_SetPriority(USBD_IRQn,3);
     NVIC_EnableIRQ(POWER_CLOCK_IRQn);
     universal_usb_requested=universal_usb_present();
-    response_pending=reboot_pending=probing=false;
+    wired_usb_session_reset(&session);
     boot=(wired_usb_boot_t){0};
     wired_gamepad_tx_reset(&gamepad_tx);
     wired_gamepad_report(0,false,gamepad_current);
@@ -110,42 +110,49 @@ void universal_usb_gamepad_neutral(void)
     universal_usb_gamepad_set(neutral);
 }
 
-void tud_mount_cb(void)
+static void reset_usb_session_state(void)
 {
+    bool was_probing=session.probing;
+    wired_usb_session_reset(&session);
+    reboot_deadline=0;
+    probe_start=0;
+    if(was_probing)board_probe(false);
     wired_gamepad_tx_reset(&gamepad_tx);
     wired_gamepad_report(0,false,gamepad_current);
 }
+
+void tud_mount_cb(void)
+{
+    reset_usb_session_state();
+}
 void tud_umount_cb(void)
 {
-    wired_gamepad_tx_reset(&gamepad_tx);
-    wired_gamepad_report(0,false,gamepad_current);
+    reset_usb_session_state();
 }
 void tud_suspend_cb(bool remote_wakeup_en)
 {
     (void)remote_wakeup_en;
-    wired_gamepad_tx_reset(&gamepad_tx);
-    wired_gamepad_report(0,false,gamepad_current);
+    reset_usb_session_state();
 }
 void tud_resume_cb(void)
 {
-    wired_gamepad_tx_reset(&gamepad_tx);
-    wired_gamepad_report(0,false,gamepad_current);
+    reset_usb_session_state();
 }
 
 void tud_hid_set_report_cb(uint8_t instance,uint8_t report_id,hid_report_type_t report_type,
                            uint8_t const *buffer,uint16_t bufsize)
 {
     if(!wired_hid_accepts_vendor_request(instance,report_id,(uint8_t)report_type,bufsize) ||
-       response_pending || reboot_pending)return;
+       session.response_pending || session.reboot_pending)return;
     hid_request(buffer,bufsize,&live);
-    response_pending=true;
+    session.response_pending=true;
     if(response[2])return;
     if(buffer[0]==4){
-        probing=buffer[6]!=0;
-        board_probe(probing);
+        session.probing=buffer[6]!=0;
+        board_probe(session.probing);
         probe_start=NRF_RTC2->COUNTER;
     }
-    if(buffer[0]==5)reboot_pending=true;
+    if(buffer[0]==5)session.reboot_pending=true;
 }
 uint16_t tud_hid_get_report_cb(uint8_t instance,uint8_t report_id,hid_report_type_t report_type,
                                uint8_t *buffer,uint16_t reqlen)
@@ -155,6 +162,22 @@ uint16_t tud_hid_get_report_cb(uint8_t instance,uint8_t report_id,hid_report_typ
     uint16_t n=reqlen<WIRED_GAMEPAD_REPORT_LEN?reqlen:WIRED_GAMEPAD_REPORT_LEN;
     memcpy(buffer,gamepad_current,n);
     return n;
+}
+void tud_hid_report_complete_cb(uint8_t instance,uint8_t const *report,uint16_t len)
+{
+    (void)report;
+    (void)len;
+    // Interface isolation: only the gamepad input interface may acknowledge
+    // the gamepad queue; vendor interface reports are handled separately.
+    if(instance==WIRED_ITF_GAMEPAD)wired_gamepad_tx_completed(&gamepad_tx);
+}
+void tud_hid_report_failed_cb(uint8_t instance,hid_report_type_t report_type,
+                              uint8_t const *report,uint16_t xferred_bytes)
+{
+    (void)report;
+    (void)xferred_bytes;
+    if(wired_hid_is_gamepad_input_event(instance,(uint8_t)report_type))
+        wired_gamepad_tx_failed(&gamepad_tx);
 }
 
 void universal_usb_service(void)
@@ -179,17 +202,17 @@ void universal_usb_service(void)
     }
     if(!usb_ready)return;
     // Stop weak pulls even if the browser closes without a STOP report.
-    if(probing && ((NRF_RTC2->COUNTER-probe_start)&0xffffffu)>32768u){
-        probing=false;
+    if(session.probing && ((NRF_RTC2->COUNTER-probe_start)&0xffffffu)>32768u){
+        session.probing=false;
         board_probe(false);
     }
     tud_task_ext(0,false);
-    if(response_pending && tud_hid_n_ready(WIRED_ITF_VENDOR) &&
+    if(session.response_pending && tud_hid_n_ready(WIRED_ITF_VENDOR) &&
        tud_hid_n_report(WIRED_ITF_VENDOR,0,response,sizeof(response))){
-        response_pending=false;
-        if(reboot_pending)reboot_deadline=(NRF_RTC2->COUNTER+656u)&0xffffffu;
+        session.response_pending=false;
+        if(session.reboot_pending)reboot_deadline=(NRF_RTC2->COUNTER+656u)&0xffffffu;
     }
-    if(reboot_pending && !response_pending && tud_hid_n_ready(WIRED_ITF_VENDOR) &&
+    if(session.reboot_pending && !session.response_pending && tud_hid_n_ready(WIRED_ITF_VENDOR) &&
        ((NRF_RTC2->COUNTER-reboot_deadline)&0xffffffu)<0x800000u){
         NRF_POWER->GPREGRET=0x57;
         NVIC_SystemReset();
@@ -197,7 +220,7 @@ void universal_usb_service(void)
     if(universal_usb_active() && wired_gamepad_tx_pending(&gamepad_tx) &&
        tud_hid_n_ready(WIRED_ITF_GAMEPAD)){
         if(tud_hid_n_report(WIRED_ITF_GAMEPAD,0,gamepad_tx.desired,WIRED_GAMEPAD_REPORT_LEN))
-            wired_gamepad_tx_sent(&gamepad_tx,gamepad_tx.desired);
+            wired_gamepad_tx_submitted(&gamepad_tx);
     }
 }
 void universal_usb_stop(void)
