@@ -124,11 +124,26 @@ for (const [i, name] of ['20cm_nrf', 'promicro'].entries()) {
     }
   });
 }
+test('20cm uses internal RC and only reserves LF pins in crystal mode', () => {
+  const p = structuredClone(profiles[0]);
+  assert.equal(p.hardware.lf_xtal, false);
+  assert.equal(encodeHardware(p)[47], 0);
+  for (const pin of ['P0.00', 'P0.01']) {
+    p.keys[0].gpio = pin;
+    p.hardware.lf_xtal = false;
+    assert.deepEqual(validateProfile(p), []);
+    p.hardware.lf_xtal = true;
+    assert.ok(validateProfile(p).some(e => e.path === 'hardware.lf_xtal'));
+  }
+});
 test('profile safety, geometry, Unicode limit and unassigned switches', () => {
   for (const change of [
     (p) => (p.keys[0].gpio = 'P0.32'),
     (p) => (p.keys[0].gpio = 'P0.18'),
-    (p) => (p.keys[0].gpio = 'P0.00'),
+    (p) => {
+      p.hardware.lf_xtal = true;
+      p.keys[0].gpio = 'P0.00';
+    },
     (p) => (p.keys[0].action = 'DOWN'),
     (p) => delete p.keys[0].d,
     (p) => (p.hardware.oled.enabled = true),
