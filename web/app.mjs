@@ -354,12 +354,13 @@ function disconnected() {
   $('#device-info').textContent = '设备未连接';
   $('#radio-read').textContent = '读取无线参数';
   $$('.radio-fields input').forEach(el => el.value = '');
+  $('#log').textContent = '等待按键输入';
   if (profile) render();
 }
 navigator.hid?.addEventListener('disconnect', (e) => {
   if (e.device === hid.device) {
-    disconnected();
     hid.disconnect().catch(() => {});
+    disconnected();
   }
 });
 deviceAction('connect', async () => {
@@ -374,6 +375,7 @@ deviceAction('connect', async () => {
   $('#connect span').textContent = '断开连接';
   showInfo();
   showRadio(await hid.radioRead());
+  render();
   if (hid.info[5]) {
     if (keepLocal || isDirty()) notify('已保留当前编辑。可在「设备」中读取板上配置。');
     else load(decodeProfile(await hid.readConfig()));
@@ -586,12 +588,16 @@ $('#capture').onclick = () => {
 $('#monitor').onclick = async () => {
   if (busy) return;
   if (monitoring) {
+    busy = true;
     stop();
     try {
       await inFlight;
       await hid.monitor(false);
     } catch (e) {
       notify(e.message);
+    } finally {
+      busy = false;
+      validate();
     }
     return;
   }

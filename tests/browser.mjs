@@ -75,9 +75,11 @@ try {
   assert.equal(await page.inputValue('[data-hw=lf_xtal]'), 'false');
   await page.click('#dark');
   assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(11, 16, 22)');
+  await page.screenshot({ path: 'evidence/dark.png', fullPage: true });
   await page.click('#dark');
   await page.click('[data-view=mapping]');
   await page.screenshot({ path: 'evidence/pins.png', fullPage: true });
+  assert.ok(await page.locator('#mapping').evaluate(el => el.scrollHeight <= el.clientHeight));
   await page.fill('#search', 'U11');
   assert.equal(await page.locator('#rows > div').count(), 1);
   await page.selectOption('#rows [aria-label="U11 action"]', 'A2');
@@ -109,7 +111,7 @@ try {
   assert.equal(await page.inputValue('[data-hw=rgb_count]'), '4');
   await exportPreset('promicro');
   await page.click('[data-tab=key]');
-  await page.locator('[data-slot="2"] circle').click();
+  await page.getByRole('button', {name: 'L LEFT', exact:true}).click();
   await page.waitForTimeout(2800);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: 'evidence/mobile.png', fullPage: true });
@@ -188,6 +190,12 @@ async function exerciseDevice(page) {
     await page.click('#read-device');
     await page.waitForSelector('[data-slot="18"]');
     assert.equal(await page.textContent('[data-slot="18"] .pin-label'), 'P0.07');
+    await page.click('[data-view=viewer]');
+    await page.click('[data-tab=device]');
+    await page.click('#monitor');
+    await page.waitForSelector('#pads .low');
+    await page.waitForSelector('#log span');
+    await page.click('#monitor');
     await page.click('#erase');
     await page.locator('#toast').filter({ hasText: '已擦除' }).waitFor({ state: 'attached' });
     await page.click('#connect');

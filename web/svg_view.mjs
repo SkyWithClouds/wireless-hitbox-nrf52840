@@ -84,7 +84,9 @@ export function renderBoard(svg, profile, { selected = -1, pressed = 0, select =
       'dominant-baseline': 'middle',
     });
     const arrows = {U:'↑',D:'↓',L:'←',R:'→'};
-    label.textContent = direction && Object.hasOwn(arrows,key.label) ? arrows[key.label] : key.label;
+    const arrow = direction && Object.hasOwn(arrows,key.label);
+    label.classList.toggle('arrow',arrow);
+    label.textContent = arrow ? arrows[key.label] : key.label;
     g.append(label);
     const extent = key.shape === 'circle' ? key.d : key.h;
     const small = make('text', {
